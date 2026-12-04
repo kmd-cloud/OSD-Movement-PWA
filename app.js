@@ -87,10 +87,22 @@ const STATE = {
   adminApplications: [],
   adminSummary: null,
   adminAuditLogs: [],
+  adminInvites: [],
+  latestGeneratedInvite: null,
+  verifiedInvite: (function() {
+    try {
+      const v = sessionStorage.getItem('osd_verified_invite');
+      if (!v || v === 'undefined' || v === 'null') return null;
+      const parsed = JSON.parse(v);
+      return (parsed && typeof parsed === 'object' && parsed.inviteCode && parsed.roleCode) ? parsed : null;
+    } catch (_) { return null; }
+  })(),
   selectedApplicant: null,
   selectedPillar: null,
   registrationPhoto: ''
 };
+
+const INVITE_BASE_URL = 'https://kmd-cloud.github.io/OSD-Movement-PWA/';
 
 function escapeHtml(str) {
   return String(str === undefined || str === null ? '' : str)
@@ -1829,6 +1841,21 @@ function renderRolesScreen() {
         </div>
       </div>
 
+      <!-- Have an Invitation Code? Banner -->
+      <div onclick="openInviteCodeModal('')" class="bg-[#00433E] text-white rounded-xl p-3 shadow-sm border border-[#E8A33D]/60 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] transition-all">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="material-symbols-outlined text-[#FEB64E] text-[20px] flex-shrink-0">key</span>
+          <div class="min-w-0">
+            <span class="text-xs font-bold block truncate">${regTr.haveInvitePrompt || 'Have an Invitation Code?'}</span>
+            <span class="text-[10px] text-[#8ED2CA] block truncate">Founding Circle (OSD-FC) • Advisory Council (OSD-AC)</span>
+          </div>
+        </div>
+        <span class="px-2.5 py-1 rounded-full bg-[#FEB64E] text-[#714800] text-[10.5px] font-bold flex items-center gap-0.5 flex-shrink-0">
+          <span>${regTr.enterInviteBtn || 'Enter Code'}</span>
+          <span class="material-symbols-outlined text-[13px]">arrow_forward</span>
+        </span>
+      </div>
+
       <!-- 5 Streamlined Open Role Selection Cards -->
       <div class="space-y-2.5">
         ${publicRoleKeys.map(key => {
@@ -1862,8 +1889,8 @@ function renderRolesScreen() {
           `;
         }).join('')}
 
-        <!-- Founding Circle (Invitation / Admin-Assigned Only) -->
-        <div class="bg-[#FAF2ED] rounded-xl p-3.5 shadow-inner border border-[#E2DAC8] opacity-90 select-none">
+        <!-- Founding Circle (Invitation / Admin-Assigned Only — Interactive Invite Unlock) -->
+        <div onclick="openInviteCodeModal('OSD-FC')" class="bg-[#FAF2ED] rounded-xl p-3.5 shadow-sm border border-[#E8A33D]/60 hover:border-[#835400] cursor-pointer active:scale-[0.99] transition-all">
           <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="material-symbols-outlined text-[20px] text-[#835400]">workspace_premium</span>
@@ -1880,10 +1907,13 @@ function renderRolesScreen() {
           <p class="text-[11px] text-[#3F4947] mt-1.5 leading-snug">
             ${fcRole.desc || 'Civic patron, initial guarantor & ideological archivist.'} ${regTr.invitationOnlyNote || 'By nomination and administrative appointment only.'}
           </p>
+          <div class="mt-2 pt-2 border-t border-[#E2DAC8] flex items-center justify-end text-[11px] font-bold text-[#835400]">
+            <span>${regTr.tapToEnterInvite || 'Have a code? Enter Invitation Code →'}</span>
+          </div>
         </div>
 
-        <!-- Advisory Council (Invitation Only) -->
-        <div class="bg-[#FAF2ED] rounded-xl p-3.5 shadow-inner border border-[#E2DAC8] opacity-90 select-none">
+        <!-- Advisory Council (Invitation Only — Interactive Invite Unlock) -->
+        <div onclick="openInviteCodeModal('OSD-AC')" class="bg-[#FAF2ED] rounded-xl p-3.5 shadow-sm border border-[#7A1F2B]/35 hover:border-[#7A1F2B] cursor-pointer active:scale-[0.99] transition-all">
           <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="material-symbols-outlined text-[20px] text-[#7A1F2B]">lock</span>
@@ -1900,10 +1930,134 @@ function renderRolesScreen() {
           <p class="text-[11px] text-[#3F4947] mt-1.5 leading-snug">
             ${acRole.desc || 'Venerable state dignitaries, retired jurists, and Padma laureates.'} ${regTr.invitationOnlyNote || 'By nomination only.'}
           </p>
+          <div class="mt-2 pt-2 border-t border-[#E2DAC8] flex items-center justify-end text-[11px] font-bold text-[#7A1F2B]">
+            <span>${regTr.tapToEnterInvite || 'Have a code? Enter Invitation Code →'}</span>
+          </div>
         </div>
       </div>
     </div>
+
+    <!-- Invitation Code Unlock Modal -->
+    <div id="invite-code-modal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+      <div class="bg-[#FFFDF8] rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-[#E8A33D] space-y-3.5">
+        <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2.5">
+          <div class="flex items-center gap-2">
+            <div class="w-8 h-8 rounded-lg bg-[#00433E] text-[#FEB64E] flex items-center justify-center">
+              <span class="material-symbols-outlined text-[19px]">key</span>
+            </div>
+            <div>
+              <h3 class="text-sm font-bold text-[#00433E]">${regTr.inviteModalTitle || 'Unlock Invitation Role'}</h3>
+              <span id="invite-modal-role-hint" class="text-[10.5px] font-semibold text-[#835400] block">OSD-FC / OSD-AC</span>
+            </div>
+          </div>
+          <button type="button" onclick="closeInviteCodeModal()" class="w-7 h-7 rounded-full bg-[#EEE7E1] flex items-center justify-center text-[#3F4947]">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+
+        <p class="text-xs text-[#3F4947] leading-relaxed">
+          ${regTr.inviteModalSub || 'Enter the one-time Invitation Code shared by OSD Central Command for Founding Circle (OSD-FC) or Advisory Council (OSD-AC).'}
+        </p>
+
+        <form onsubmit="event.preventDefault(); handleValidateInviteSubmit();" class="space-y-3">
+          <div>
+            <label class="block text-xs font-bold text-[#1E1B18] mb-1">${regTr.inviteCodeLabel || 'Invitation Code *'}</label>
+            <input id="invite-code-input" required type="text" autocomplete="off" oninput="this.value = this.value.toUpperCase()" placeholder="${regTr.inviteCodePlaceholder || 'e.g. FC-7K4M or AC-9P3X'}" class="w-full h-11 px-3 rounded-lg bg-[#FAF2ED] text-sm font-mono font-bold tracking-wider uppercase text-[#00433E] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
+            <p id="invite-modal-error" class="hidden text-[11px] font-semibold text-[#BA1A1A] mt-1"></p>
+          </div>
+
+          <div class="flex gap-2">
+            <button id="invite-verify-btn" type="submit" class="flex-1 py-2.5 px-3 bg-[#FEB64E] hover:bg-[#E8A33D] text-[#714800] rounded-xl font-bold text-xs shadow flex items-center justify-center gap-1.5 active:scale-95 transition-all">
+              <span class="material-symbols-outlined text-[16px]">lock_open</span>
+              <span>${regTr.inviteVerifyBtn || 'Verify & Unlock Registration'}</span>
+            </button>
+            <button type="button" onclick="closeInviteCodeModal()" class="px-3 py-2.5 bg-[#EEE7E1] text-[#1E1B18] rounded-xl font-bold text-xs">
+              ${regTr.inviteCancelBtn || 'Cancel'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   `;
+}
+
+let pendingInviteRoleContext = '';
+function openInviteCodeModal(roleHint = '') {
+  pendingInviteRoleContext = roleHint || '';
+  const modal = document.getElementById('invite-code-modal');
+  const hintEl = document.getElementById('invite-modal-role-hint');
+  const input = document.getElementById('invite-code-input');
+  const errEl = document.getElementById('invite-modal-error');
+  if (!modal) return;
+  if (hintEl) {
+    hintEl.textContent = roleHint === 'OSD-FC'
+      ? 'Founding Circle (OSD-FC)'
+      : (roleHint === 'OSD-AC' ? 'Advisory Council (OSD-AC)' : 'Founding Circle (OSD-FC) / Advisory Council (OSD-AC)');
+  }
+  if (input) {
+    input.value = '';
+    setTimeout(() => input.focus(), 60);
+  }
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  modal.classList.remove('hidden');
+}
+
+function closeInviteCodeModal() {
+  const modal = document.getElementById('invite-code-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function handleValidateInviteSubmit() {
+  const input = document.getElementById('invite-code-input');
+  const errEl = document.getElementById('invite-modal-error');
+  const btn = document.getElementById('invite-verify-btn');
+  const code = (input ? input.value : '').trim().toUpperCase();
+
+  if (!code) {
+    const msg = t('alerts.inviteCodeRequired', 'Please enter your invitation code.');
+    if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); }
+    showToast(msg, 'error');
+    return;
+  }
+
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="material-symbols-outlined text-[15px] animate-spin">sync</span> <span>${t('registration.inviteVerifyingBtn', 'Verifying Code...')}</span>`;
+  }
+  if (errEl) errEl.classList.add('hidden');
+
+  const res = await apiCall('validateInvite', { inviteCode: code });
+
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
+  }
+
+  if (res && res.valid && res.roleCode) {
+    STATE.verifiedInvite = {
+      inviteCode: res.inviteCode || code,
+      roleCode: res.roleCode,
+      inviteeName: res.inviteeName || ''
+    };
+    try {
+      sessionStorage.setItem('osd_verified_invite', JSON.stringify(STATE.verifiedInvite));
+    } catch (_) {}
+    closeInviteCodeModal();
+    STATE.selectedRole = res.roleCode;
+    showToast(t('alerts.inviteVerified', 'Invitation code verified! Form unlocked.'), 'success');
+    navigateTo('apply');
+  } else {
+    const errMsg = (res && res.message) || (res && res.error) || t('alerts.inviteInvalid', 'Invalid or already used invitation code.');
+    if (errEl) {
+      errEl.textContent = errMsg;
+      errEl.classList.remove('hidden');
+    }
+    showToast(errMsg, 'error');
+  }
 }
 
 function selectAndProceedRole(roleKey) {
@@ -1965,8 +2119,19 @@ function renderApplyScreen() {
     return;
   }
 
+  const isInviteOnlyRole = (STATE.selectedRole === 'OSD-FC' || STATE.selectedRole === 'OSD-AC');
+  const hasValidInvite = Boolean(STATE.verifiedInvite && STATE.verifiedInvite.roleCode === STATE.selectedRole && STATE.verifiedInvite.inviteCode);
+  if (isInviteOnlyRole && !hasValidInvite) {
+    const blockedRole = STATE.selectedRole;
+    STATE.selectedRole = 'OSD-PM';
+    navigateTo('roles');
+    setTimeout(() => openInviteCodeModal(blockedRole), 80);
+    return;
+  }
+
   const currentRole = rolesTr[STATE.selectedRole] || {};
   const isExecutiveRole = (STATE.selectedRole === 'OSD-FC' || STATE.selectedRole === 'OSD-PE');
+  const prefillInviteeName = (hasValidInvite && STATE.verifiedInvite.inviteeName) ? STATE.verifiedInvite.inviteeName : '';
 
   container.innerHTML = `
     <div class="flex flex-col w-full pb-28 pt-3 max-w-[520px] mx-auto px-3.5 space-y-3.5">
@@ -1985,15 +2150,21 @@ function renderApplyScreen() {
       </div>
 
       <!-- Active Selected Role Card -->
-      <div class="bg-[#FFFDF8] rounded-xl p-3.5 shadow-sm border border-[#E2DAC8] flex items-center justify-between">
+      <div class="bg-[#FFFDF8] rounded-xl p-3.5 shadow-sm border border-[#E2DAC8] flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-9 h-9 rounded-lg bg-[#0E5C56]/10 text-[#00433E] flex items-center justify-center font-bold">
+          <div class="w-9 h-9 rounded-lg bg-[#0E5C56]/10 text-[#00433E] flex items-center justify-center font-bold flex-shrink-0">
             <span class="material-symbols-outlined text-[20px]">badge</span>
           </div>
           <div class="min-w-0">
             <span class="text-[10px] text-[#3F4947] uppercase tracking-wider font-semibold">Applying For:</span>
             <h3 class="text-sm font-bold text-[#1E1B18] truncate">${currentRole.title || STATE.selectedRole}</h3>
-            <span class="text-[11px] text-[#835400] font-semibold">${currentRole.odiaTitle || ''}</span>
+            <span class="text-[11px] text-[#835400] font-semibold block">${currentRole.odiaTitle || ''}</span>
+            ${hasValidInvite ? `
+              <span class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ABEFE7] text-[#00201D] border border-[#0E5C56]/40 text-[10px] font-bold">
+                <span class="material-symbols-outlined text-[12px]">verified</span>
+                <span>${appTr.inviteVerifiedBadge || 'Invitation Verified:'} ${escapeHtml(STATE.verifiedInvite.inviteCode)}</span>
+              </span>
+            ` : ''}
           </div>
         </div>
         <button onclick="navigateTo('roles')" class="text-xs text-[#00433E] font-bold hover:underline px-2 py-1 flex-shrink-0">
@@ -2034,7 +2205,7 @@ function renderApplyScreen() {
 
           <div>
             <label class="block text-xs font-bold text-[#1E1B18] mb-1">${appTr.fullNameLabel || 'Full Name *'}</label>
-            <input id="reg-name" required type="text" placeholder="${appTr.fullNamePlaceholder || 'Krushna Mohan Mohanty'}" class="w-full h-11 px-3 rounded-lg bg-[#FAF2ED] text-sm text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
+            <input id="reg-name" required type="text" value="${escapeHtml(prefillInviteeName)}" placeholder="${appTr.fullNamePlaceholder || 'Krushna Mohan Mohanty'}" class="w-full h-11 px-3 rounded-lg bg-[#FAF2ED] text-sm text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
           </div>
 
           <div>
@@ -2696,12 +2867,17 @@ async function handleRegisterSubmit() {
     submitBtn.innerHTML = `<span class="material-symbols-outlined text-[18px] animate-spin">sync</span> <span>${STATE.lang === 'or' ? 'ଦାଖଲ ହେଉଛି...' : 'Submitting...'}</span>`;
   }
 
+  const activeInviteCode = (STATE.verifiedInvite && STATE.verifiedInvite.roleCode === STATE.selectedRole)
+    ? STATE.verifiedInvite.inviteCode
+    : '';
+
   const payload = {
     name,
     phone,
     password,
     type: STATE.selectedRole,
     role: STATE.selectedRole,
+    inviteCode: activeInviteCode,
     email,
     district,
     constituency,
@@ -2728,6 +2904,14 @@ async function handleRegisterSubmit() {
   }
 
   if (res && res.success) {
+    STATE.verifiedInvite = null;
+    try {
+      sessionStorage.removeItem('osd_verified_invite');
+      sessionStorage.removeItem('osd_pending_invite_param');
+      if (window.location.search && window.location.search.includes('invite=')) {
+        window.history.replaceState({}, document.title, window.location.pathname + '#dashboard');
+      }
+    } catch (_) {}
     if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
     showToast((t('alerts.registrationSuccess') || 'Registration submitted! OSD Code: ') + res.code, 'success');
     STATE.memberToken = res.token || '';
@@ -4063,6 +4247,11 @@ function renderAdminScreen() {
         </div>
       </div>
 
+      <!-- Send Role Invitation (Founding Circle / Advisory Council) -->
+      <div id="admin-invites-section">
+        ${renderAdminInvitesSection()}
+      </div>
+
       <!-- Role Monthly Targets Configuration Card -->
       <div id="admin-role-targets-config">
         ${renderRoleTargetsConfigCard()}
@@ -4163,9 +4352,10 @@ function renderAdminScreen() {
     </div>
   `;
 
-  // Fetch admin summary & queue
+  // Fetch admin summary, queue & invitations
   fetchAdminSummary();
   fetchAdminApplications();
+  fetchAdminInvites();
 }
 
 // Admin Login
@@ -4242,6 +4432,8 @@ function handleAdminLogout() {
   STATE.admin = null;
   STATE.adminSummary = null;
   STATE.adminApplications = [];
+  STATE.adminInvites = [];
+  STATE.latestGeneratedInvite = null;
   localStorage.removeItem('osd_admin_token');
   localStorage.removeItem('osd_admin');
   showToast(t('alerts.adminLoggedOut', 'Admin session terminated.'), 'info');
@@ -4927,7 +5119,272 @@ function handleResetRoleTargets() {
   handleSaveRoleTargets();
 }
 
-// ----------------------------------------------------------------------------
+// ============================================================================
+// Admin Console: Invitation Generator, WhatsApp Share & Revocation
+// ============================================================================
+
+function getInviteLinkUrl(inviteCode) {
+  return INVITE_BASE_URL + '?invite=' + encodeURIComponent(String(inviteCode || '').trim().toUpperCase());
+}
+
+function getInviteRoleTitles(roleCode) {
+  if (roleCode === 'OSD-AC') {
+    return { en: 'Advisory Council (OSD-AC)', or: 'ଉପଦେଷ୍ଟା ପରିଷଦ (OSD-AC)' };
+  }
+  return { en: 'Founding Circle (OSD-FC)', or: 'ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ (OSD-FC)' };
+}
+
+function buildInviteMessageText(inv) {
+  const code = String(inv.inviteCode || '').trim().toUpperCase();
+  const roleTitles = getInviteRoleTitles(inv.roleCode);
+  const link = getInviteLinkUrl(code);
+  const greetingName = inv.inviteeName ? (' ' + inv.inviteeName) : '';
+  return (
+    `Namaskar${greetingName},\n\n` +
+    `You are cordially invited to join Odisha Swabhiman Defender (OSD Connect) as a respected member of the ${roleTitles.en} | ${roleTitles.or}.\n\n` +
+    `One-Time Invitation Code: ${code}\n` +
+    `Direct Registration Link:\n${link}\n\n` +
+    `ନମସ୍କାର${greetingName}, ଆପଣଙ୍କୁ ଓଡ଼ିଶା ସ୍ୱାଭିମାନ ଡିଫେଣ୍ଡର (OSD Connect) ର ${roleTitles.or} ଭୂମିକାରେ ଯୋଗଦେବା ପାଇଁ ସାଦର ନିମନ୍ତ୍ରଣ। ଉପରୋକ୍ତ ଲିଙ୍କ୍ କିମ୍ବା କୋଡ୍ (${code}) ବ୍ୟବହାର କରି ପଞ୍ଜୀକରଣ କରନ୍ତୁ।\n\n` +
+    `Ama Swabhiman, Ama Adhikar | OSD Central Secretariat`
+  );
+}
+
+function findInviteByCode(inviteCode) {
+  const code = String(inviteCode || '').trim().toUpperCase();
+  if (STATE.latestGeneratedInvite && STATE.latestGeneratedInvite.inviteCode === code) {
+    return STATE.latestGeneratedInvite;
+  }
+  return (STATE.adminInvites || []).find(x => x.inviteCode === code) || { inviteCode: code, roleCode: code.startsWith('AC-') ? 'OSD-AC' : 'OSD-FC' };
+}
+
+function copyInviteDetails(inviteCode) {
+  const inv = findInviteByCode(inviteCode);
+  const text = buildInviteMessageText(inv);
+  if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(t('alerts.inviteCopied', 'Invitation message, code & link copied!'), 'success');
+    }).catch(() => {
+      fallbackCopyText(text);
+    });
+  } else {
+    fallbackCopyText(text);
+  }
+}
+
+function shareInviteWhatsApp(inviteCode) {
+  const inv = findInviteByCode(inviteCode);
+  const text = buildInviteMessageText(inv);
+  const encoded = encodeURIComponent(text);
+  const digits = String(inv.inviteePhone || '').replace(/\D/g, '');
+  let waUrl = `https://wa.me/?text=${encoded}`;
+  if (digits.length === 10) {
+    waUrl = `https://wa.me/91${digits}?text=${encoded}`;
+  } else if (digits.length > 10) {
+    waUrl = `https://wa.me/${digits}?text=${encoded}`;
+  }
+  window.open(waUrl, '_blank', 'noopener,noreferrer');
+}
+
+function renderInviteShareControlsHTML(inv) {
+  const link = getInviteLinkUrl(inv.inviteCode);
+  return `
+    <div class="bg-[#FFFDF8] p-2.5 rounded-lg border border-[#0E5C56]/30 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-mono text-sm font-extrabold text-[#00433E] tracking-wider">${escapeHtml(inv.inviteCode)}</span>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFDDB5] text-[#714800]">${escapeHtml(inv.roleCode)}</span>
+      </div>
+      <div class="text-[10px] text-[#3F4947] break-all bg-[#FAF2ED] px-2 py-1 rounded border border-[#E2DAC8] font-mono">
+        ${escapeHtml(link)}
+      </div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button type="button" onclick="copyInviteDetails('${escapeHtml(inv.inviteCode)}')" class="py-1.5 px-2 rounded-lg bg-[#FAF2ED] hover:bg-[#EEE7E1] text-[#00433E] border border-[#E2DAC8] font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition-all">
+          <span class="material-symbols-outlined text-[14px]">content_copy</span>
+          <span>${t('admin.copyInviteBtn', 'Copy Invite')}</span>
+        </button>
+        <button type="button" onclick="shareInviteWhatsApp('${escapeHtml(inv.inviteCode)}')" class="py-1.5 px-2 rounded-lg bg-[#25D366] hover:bg-[#1EBE5D] text-white font-bold text-[11px] flex items-center justify-center gap-1 shadow-xs active:scale-95 transition-all">
+          <span class="material-symbols-outlined text-[14px]">share</span>
+          <span>${t('admin.shareWhatsAppBtn', 'Share via WhatsApp')}</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminInvitesSection() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
+  const latest = STATE.latestGeneratedInvite;
+
+  return `
+    <div class="bg-[#FFFDF8] rounded-xl p-4 shadow-sm border border-[#E8A33D]/60 space-y-3">
+      <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2 gap-2">
+        <div>
+          <h3 class="text-xs font-bold text-[#00433E] uppercase tracking-wide flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[#835400] text-[18px]">forward_to_inbox</span>
+            <span>${admTr.inviteGenHeading || 'Send Role Invitation (Founding Circle / Advisory Council)'}</span>
+          </h3>
+          <p class="text-[10.5px] text-[#3F4947] mt-0.5">
+            ${admTr.inviteGenSub || 'Generate a one-time invitation code & share directly via WhatsApp or link.'}
+          </p>
+        </div>
+        <button type="button" onclick="fetchAdminInvites(true)" class="text-xs text-[#00433E] font-bold hover:underline flex items-center gap-0.5 flex-shrink-0">
+          <span class="material-symbols-outlined text-[14px]">refresh</span>
+        </button>
+      </div>
+
+      <form id="admin-create-invite-form" onsubmit="event.preventDefault(); handleCreateInvite();" class="space-y-2.5">
+        <div>
+          <label class="block text-[11px] font-bold text-[#1E1B18] mb-1">${admTr.inviteRoleLabel || 'Invited Role Tier *'}</label>
+          <select id="invite-role-select" required class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs font-bold text-[#1E1B18] border border-[#E2DAC8]">
+            <option value="OSD-FC">Founding Circle (OSD-FC) — ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ</option>
+            <option value="OSD-AC">Advisory Council (OSD-AC) — ଉପଦେଷ୍ଟା ପରିଷଦ</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-[#1E1B18] mb-1">${admTr.inviteeNameLabel || 'Invitee Name (Optional)'}</label>
+            <input id="invite-name-input" type="text" placeholder="${admTr.inviteeNamePlaceholder || 'e.g. Justice / Dr. / Shri...'}" class="w-full h-9 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-[#1E1B18] mb-1">${admTr.inviteePhoneLabel || 'Invitee Mobile / WhatsApp'}</label>
+            <input id="invite-phone-input" type="tel" maxlength="13" placeholder="${admTr.inviteePhonePlaceholder || '10-digit mobile number'}" class="w-full h-9 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+          </div>
+        </div>
+
+        <button id="admin-generate-invite-btn" type="submit" class="w-full py-2.5 px-3 bg-[#835400] hover:bg-[#714800] text-white rounded-lg font-bold text-xs shadow flex items-center justify-center gap-1.5 active:scale-95 transition-all">
+          <span class="material-symbols-outlined text-[16px]">vpn_key</span>
+          <span>${admTr.generateInviteBtn || 'Generate Invitation Code'}</span>
+        </button>
+      </form>
+
+      ${latest ? `
+        <div id="admin-latest-invite-box" class="bg-[#ABEFE7]/25 p-2.5 rounded-xl border border-[#0E5C56]/40 space-y-1.5">
+          <div class="text-[10.5px] font-bold text-[#00433E] flex items-center gap-1">
+            <span class="material-symbols-outlined text-[15px]">check_circle</span>
+            <span>${STATE.lang === 'or' ? 'ନୂତନ ନିମନ୍ତ୍ରଣ କୋଡ୍ ପ୍ରସ୍ତୁତ:' : 'Ready to Share — New Invitation:'}</span>
+          </div>
+          ${renderInviteShareControlsHTML(latest)}
+        </div>
+      ` : '<div id="admin-latest-invite-box" class="hidden"></div>'}
+
+      <div class="pt-1 space-y-2">
+        <span class="text-[11px] font-bold text-[#1E1B18] uppercase tracking-wide block">
+          ${admTr.recentInvitesHeading || 'Recent Invitations'}
+        </span>
+        <div id="admin-invites-list" class="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+          ${renderAdminInvitesList()}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminInvitesList() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
+  const invites = Array.isArray(STATE.adminInvites) ? STATE.adminInvites : [];
+  if (invites.length === 0) {
+    return `<div class="text-center text-xs text-[#3F4947] py-4 bg-[#FAF2ED] rounded-xl border border-dashed border-[#E2DAC8]">${admTr.noInvitesYet || 'No invitation codes generated yet.'}</div>`;
+  }
+
+  return invites.map(inv => {
+    const isActive = inv.status === 'Active';
+    const isUsed = inv.status === 'Used';
+    const statusBadge = isActive
+      ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#ABEFE7] text-[#00201D] border border-[#0E5C56]/40">${admTr.inviteStatusActive || 'Active'}</span>`
+      : (isUsed
+        ? `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#FFDDB5] text-[#714800] border border-[#FEB64E]">${admTr.inviteStatusUsed || 'Used'}</span>`
+        : `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#FFDAD6] text-[#93000A] border border-[#BA1A1A]/40">${admTr.inviteStatusRevoked || 'Revoked'}</span>`);
+
+    return `
+      <div class="bg-[#FAF2ED] p-2.5 rounded-xl border border-[#E2DAC8] space-y-2 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span class="font-mono font-extrabold text-[#00433E]">${escapeHtml(inv.inviteCode)}</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white border border-[#E2DAC8] text-[#1E1B18]">${escapeHtml(inv.roleCode)}</span>
+            ${statusBadge}
+          </div>
+          ${isActive ? `
+            <button type="button" onclick="handleRevokeInvite('${escapeHtml(inv.inviteCode)}')" class="text-[10.5px] font-bold text-[#BA1A1A] hover:underline flex items-center gap-0.5 flex-shrink-0">
+              <span class="material-symbols-outlined text-[13px]">block</span>
+              <span>${admTr.revokeInviteBtn || 'Revoke'}</span>
+            </button>
+          ` : ''}
+        </div>
+
+        <div class="text-[10.5px] text-[#3F4947] flex items-center justify-between gap-2 flex-wrap">
+          <span>
+            ${inv.inviteeName ? escapeHtml(inv.inviteeName) : 'Open Invitee'}
+            ${inv.inviteePhone ? ' • +91 ' + escapeHtml(inv.inviteePhone) : ''}
+          </span>
+          ${isUsed && inv.usedByCode ? `<span class="font-mono font-bold text-[#0E5C56]">Used by: ${escapeHtml(inv.usedByCode)}</span>` : ''}
+        </div>
+
+        ${isActive ? renderInviteShareControlsHTML(inv) : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+async function fetchAdminInvites(showToastMsg = false) {
+  if (!STATE.adminToken) return;
+  const res = await apiCall('adminListInvites', { limit: 50 }, STATE.adminToken);
+  if (res && res.success) {
+    STATE.adminInvites = res.invites || [];
+    const listEl = document.getElementById('admin-invites-list');
+    if (listEl) listEl.innerHTML = renderAdminInvitesList();
+    if (showToastMsg) showToast('Invitations refreshed (' + STATE.adminInvites.length + ')', 'info');
+  }
+}
+
+async function handleCreateInvite() {
+  if (!STATE.adminToken) return;
+  const roleCode = document.getElementById('invite-role-select')?.value || 'OSD-FC';
+  const inviteeName = document.getElementById('invite-name-input')?.value.trim() || '';
+  const inviteePhone = document.getElementById('invite-phone-input')?.value.trim() || '';
+  const btn = document.getElementById('admin-generate-invite-btn');
+  const origHtml = btn ? btn.innerHTML : '';
+
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">sync</span> Generating...';
+  }
+
+  const res = await apiCall('adminCreateInvite', { roleCode, inviteeName, inviteePhone }, STATE.adminToken);
+
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
+  }
+
+  if (res && res.success && res.invite) {
+    STATE.latestGeneratedInvite = res.invite;
+    STATE.adminInvites = [res.invite].concat(STATE.adminInvites || []);
+    const secEl = document.getElementById('admin-invites-section');
+    if (secEl) secEl.innerHTML = renderAdminInvitesSection();
+    showToast(t('alerts.inviteCreated', 'Invitation code generated successfully!') + ' ' + res.invite.inviteCode, 'success');
+  } else {
+    showToast((res && res.error) ? res.error : 'Failed to create invitation code.', 'error');
+  }
+}
+
+async function handleRevokeInvite(inviteCode) {
+  if (!STATE.adminToken || !inviteCode) return;
+  const res = await apiCall('adminRevokeInvite', { inviteCode }, STATE.adminToken);
+  if (res && res.success) {
+    STATE.adminInvites = (STATE.adminInvites || []).map(i => i.inviteCode === inviteCode ? { ...i, status: 'Revoked' } : i);
+    if (STATE.latestGeneratedInvite && STATE.latestGeneratedInvite.inviteCode === inviteCode) {
+      STATE.latestGeneratedInvite = null;
+    }
+    const secEl = document.getElementById('admin-invites-section');
+    if (secEl) secEl.innerHTML = renderAdminInvitesSection();
+    showToast(t('alerts.inviteRevoked', 'Invitation code revoked.'), 'info');
+  } else {
+    showToast((res && res.error) ? res.error : 'Failed to revoke invite.', 'error');
+  }
+}
+
 // Startup & Public Data Fetch (getPublicNews)
 // ----------------------------------------------------------------------------
 async function fetchPublicData() {
@@ -4951,12 +5408,53 @@ async function initApp() {
   await loadTranslations();
   updateLanguageUI();
 
-  // Hash route parsing
-  const hash = window.location.hash.replace('#', '');
-  if (['home', 'roles', 'apply', 'dashboard', 'work-log', 'admin'].includes(hash)) {
-    navigateTo(hash);
-  } else {
-    navigateTo('splash');
+  // Check for Invitation Deep-Link (?invite=CODE) or persisted invite code
+  let deepLinkInvite = '';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const qInvite = (params.get('invite') || '').trim().toUpperCase();
+    if (qInvite) {
+      deepLinkInvite = qInvite;
+      sessionStorage.setItem('osd_pending_invite_param', qInvite);
+    } else {
+      deepLinkInvite = (sessionStorage.getItem('osd_pending_invite_param') || '').trim().toUpperCase();
+    }
+  } catch (_) {}
+
+  let navigatedFromInvite = false;
+  if (deepLinkInvite) {
+    const invRes = await apiCall('validateInvite', { inviteCode: deepLinkInvite });
+    try { sessionStorage.removeItem('osd_pending_invite_param'); } catch (_) {}
+    if (invRes && invRes.valid && invRes.roleCode) {
+      STATE.verifiedInvite = {
+        inviteCode: invRes.inviteCode || deepLinkInvite,
+        roleCode: invRes.roleCode,
+        inviteeName: invRes.inviteeName || ''
+      };
+      try {
+        sessionStorage.setItem('osd_verified_invite', JSON.stringify(STATE.verifiedInvite));
+      } catch (_) {}
+      STATE.selectedRole = invRes.roleCode;
+      showToast(t('alerts.inviteVerified', 'Invitation code verified! Form unlocked.'), 'success');
+      navigateTo('apply');
+      navigatedFromInvite = true;
+    } else {
+      STATE.verifiedInvite = null;
+      try { sessionStorage.removeItem('osd_verified_invite'); } catch (_) {}
+      showToast((invRes && invRes.message) || t('alerts.inviteInvalid', 'Invalid or already used invitation code.'), 'error');
+      navigateTo('roles');
+      navigatedFromInvite = true;
+    }
+  }
+
+  // Hash route parsing (only if deep-link invite didn't already route user)
+  if (!navigatedFromInvite) {
+    const hash = window.location.hash.replace('#', '');
+    if (['home', 'roles', 'apply', 'dashboard', 'work-log', 'admin'].includes(hash)) {
+      navigateTo(hash);
+    } else {
+      navigateTo('splash');
+    }
   }
 
   fetchPublicData();

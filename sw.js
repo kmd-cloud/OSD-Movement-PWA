@@ -1,4 +1,4 @@
-const CACHE_NAME = 'osd-connect-v9';
+const CACHE_NAME = 'osd-connect-v10';
 const APP_SHELL = [
   './',
   './index.html',

@@ -21,13 +21,14 @@
  *    - Click Deploy and copy the Web App URL (ends with /exec).
  * 7. Paste that Web App URL into your OSD Connect frontend config.js file.
  *
- * UPGRADE / RE-DEPLOYMENT INSTRUCTIONS FOR EXISTING INSTALLATIONS (v2.2):
+ * UPGRADE / RE-DEPLOYMENT INSTRUCTIONS FOR EXISTING INSTALLATIONS (v2.3):
  * 1. Replace your Apps Script Code.gs contents with this updated file and click Save.
  * 2. Select `setupSheets` from the top toolbar dropdown and click Run ONCE.
  *    -> This safely appends any missing columns without touching existing rows:
  *       - People tab   : Col P = `politicalPartyMember`, Col Q = `politicalPartyName`
  *       - WorkLogs tab : Col K = `category`, Col L = `count`
  *       - Settings tab : Seeds `roleTargetsJSON` if not already present
+ *       - Invites tab  : Creates `Invites` tab (`inviteCode`, `roleCode`, `inviteeName`, `inviteePhone`, `status`, `createdAt`, `usedByCode`, `usedAt`)
  * 3. Re-deploy so live users get the updated backend:
  *    -> Click Deploy -> Manage deployments -> Click Edit (pencil icon)
  *    -> Set Version to "New version" -> Click Deploy.
@@ -53,7 +54,8 @@ var TABS = {
   ADMIN_USERS: 'AdminUsers',
   NEWS:        'News',
   SETTINGS:    'Settings',
-  AUDIT_LOG:   'AuditLog'
+  AUDIT_LOG:   'AuditLog',
+  INVITES:     'Invites'
 };
 
 // Open Self-Apply Roles (5 Streamlined Public Roles)
@@ -161,9 +163,15 @@ function setupSheets() {
     'timestamp', 'actorUsername', 'actorRole', 'action', 'targetCode', 'details'
   ]);
 
+  initTab_(ss, TABS.INVITES, [
+    'inviteCode', 'roleCode', 'inviteeName', 'inviteePhone',
+    'status', 'createdAt', 'usedByCode', 'usedAt'
+  ]);
+
   // Format phone columns as Plain Text so Sheets never strips leading zeros
   ss.getSheetByName(TABS.PEOPLE).getRange('E:E').setNumberFormat('@');
   ss.getSheetByName(TABS.ACCOUNTS).getRange('A:A').setNumberFormat('@');
+  ss.getSheetByName(TABS.INVITES).getRange('D:D').setNumberFormat('@');
 
   // Seed initial sequential counters for all 9 OSD categories
   var countersSheet = ss.getSheetByName(TABS.COUNTERS);
@@ -344,8 +352,11 @@ function doPost(e) {
       case 'getRoleTargets':
         result = handleGetRoleTargets_();
         break;
+      case 'validateInvite':
+        result = handleValidateInvite_(data);
+        break;
 
-      // ---- Admin Actions (10) ----
+      // ---- Admin Actions ----
       case 'adminLogin':
         result = handleAdminLogin_(data);
         break;
@@ -375,6 +386,15 @@ function doPost(e) {
         break;
       case 'adminUpdateRoleTargets':
         result = handleAdminUpdateRoleTargets_(token, data);
+        break;
+      case 'adminCreateInvite':
+        result = handleAdminCreateInvite_(token, data);
+        break;
+      case 'adminListInvites':
+        result = handleAdminListInvites_(token, data);
+        break;
+      case 'adminRevokeInvite':
+        result = handleAdminRevokeInvite_(token, data);
         break;
 
       default:
@@ -409,6 +429,9 @@ function handleRegister_(data) {
     ? sanitizeText_(data.politicalPartyName)
     : 'None';
 
+  var inviteCode = sanitizeText_(data.inviteCode).toUpperCase();
+  var isInviteOnlyRole = (INVITATION_ONLY_ROLES.indexOf(roleType) !== -1);
+
   if (!name) return { success: false, error: 'Full name is required.' };
   if (phone.length !== 10) return { success: false, error: 'A valid 10-digit mobile number is required.' };
   if (password.length < 6) return { success: false, error: 'Password must be at least 6 characters.' };
@@ -416,8 +439,11 @@ function handleRegister_(data) {
   if (politicalPartyMember === 'Yes' && !politicalPartyName) {
     return { success: false, error: 'Please specify the political party name.' };
   }
-  if (OPEN_SELF_APPLY_ROLES.indexOf(roleType) === -1) {
-    return { success: false, error: 'Invalid or restricted category. Founding Circle (OSD-FC) and Advisory Council (OSD-AC) are by invitation/admin appointment only.' };
+  if (!isInviteOnlyRole && OPEN_SELF_APPLY_ROLES.indexOf(roleType) === -1) {
+    return { success: false, error: 'Invalid role category.' };
+  }
+  if (isInviteOnlyRole && !inviteCode) {
+    return { success: false, error: 'A valid invitation code is required for ' + roleType + '.' };
   }
 
   var lock = LockService.getScriptLock();
@@ -428,6 +454,32 @@ function handleRegister_(data) {
     var accountsSheet = ss.getSheetByName(TABS.ACCOUNTS);
     var peopleSheet   = ss.getSheetByName(TABS.PEOPLE);
     var countersSheet = ss.getSheetByName(TABS.COUNTERS);
+
+    // If invitation-only role, verify Active inviteCode matching exact roleCode
+    var invitesSheet = null;
+    var inviteRowNum = -1;
+    if (isInviteOnlyRole) {
+      invitesSheet = getOrInitInvitesSheet_(ss);
+      var invRows = invitesSheet.getDataRange().getValues();
+      for (var k = 1; k < invRows.length; k++) {
+        var rowCode = String(invRows[k][0] || '').trim().toUpperCase();
+        var rowRole = String(invRows[k][1] || '').trim().toUpperCase();
+        var rowStatus = String(invRows[k][4] || '').trim();
+        if (rowCode === inviteCode) {
+          if (rowStatus !== 'Active') {
+            return { success: false, error: 'This invitation code has already been used or revoked.' };
+          }
+          if (rowRole !== roleType) {
+            return { success: false, error: 'This invitation code is issued for ' + rowRole + ', not ' + roleType + '.' };
+          }
+          inviteRowNum = k + 1;
+          break;
+        }
+      }
+      if (inviteRowNum === -1) {
+        return { success: false, error: 'Invalid invitation code. Founding Circle (OSD-FC) and Advisory Council (OSD-AC) require a valid invitation.' };
+      }
+    }
 
     // Prevent duplicate phone registration
     var accData = accountsSheet.getDataRange().getValues();
@@ -499,6 +551,13 @@ function handleRegister_(data) {
       uniqueCode,
       now
     ]);
+
+    // Mark one-time invitation code as Used
+    if (isInviteOnlyRole && invitesSheet && inviteRowNum > 0) {
+      invitesSheet.getRange(inviteRowNum, 5).setValue('Used');
+      invitesSheet.getRange(inviteRowNum, 7).setValue(uniqueCode);
+      invitesSheet.getRange(inviteRowNum, 8).setValue(now);
+    }
 
     var sessionToken = createSession_(uniqueCode, 'member', '');
 
@@ -1289,6 +1348,247 @@ function handleAdminUpdateRoleTargets_(token, data) {
       roleTargets: merged,
       message: 'Role monthly targets updated successfully.'
     };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ----------------------------------------------------------------------------
+// INVITATION CODE MANAGEMENT (Founding Circle OSD-FC & Advisory Council OSD-AC)
+// ----------------------------------------------------------------------------
+
+function getOrInitInvitesSheet_(ss) {
+  var sheet = ss.getSheetByName(TABS.INVITES);
+  if (!sheet || sheet.getLastRow() === 0) {
+    initTab_(ss, TABS.INVITES, [
+      'inviteCode', 'roleCode', 'inviteeName', 'inviteePhone',
+      'status', 'createdAt', 'usedByCode', 'usedAt'
+    ]);
+    sheet = ss.getSheetByName(TABS.INVITES);
+    sheet.getRange('D:D').setNumberFormat('@');
+  }
+  return sheet;
+}
+
+function generateUniqueInviteCode_(roleCode, existingCodesMap) {
+  var prefix = (roleCode === 'OSD-AC') ? 'AC-' : 'FC-';
+  // Unambiguous uppercase alphanumeric charset (excludes 0/O, 1/I/L)
+  var chars = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  for (var attempt = 0; attempt < 50; attempt++) {
+    var suffix = '';
+    for (var i = 0; i < 4; i++) {
+      suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    var candidate = prefix + suffix;
+    if (!existingCodesMap[candidate]) {
+      return candidate;
+    }
+  }
+  // Fallback 6-char suffix if needed
+  var extra = '';
+  for (var j = 0; j < 6; j++) {
+    extra += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return prefix + extra;
+}
+
+function rowToInvite_(row) {
+  var rawPhone = String(row[3] || '').trim().replace(/^'+/, '');
+  return {
+    inviteCode:   String(row[0] || '').trim().toUpperCase(),
+    roleCode:     String(row[1] || '').trim().toUpperCase(),
+    inviteeName:  String(row[2] || '').trim(),
+    inviteePhone: rawPhone,
+    status:       String(row[4] || '').trim(),
+    createdAt:    formatCellIso_(row[5]),
+    usedByCode:   String(row[6] || '').trim(),
+    usedAt:       formatCellIso_(row[7])
+  };
+}
+
+function handleValidateInvite_(data) {
+  var inviteCode = sanitizeText_(data && data.inviteCode).toUpperCase();
+  if (!inviteCode) {
+    return {
+      success: true,
+      ok: true,
+      valid: false,
+      message: 'Invalid or already used invitation code.'
+    };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(TABS.INVITES);
+  if (!sheet) {
+    return {
+      success: true,
+      ok: true,
+      valid: false,
+      message: 'Invalid or already used invitation code.'
+    };
+  }
+
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var inv = rowToInvite_(rows[i]);
+    if (inv.inviteCode === inviteCode) {
+      if (inv.status === 'Active' && INVITATION_ONLY_ROLES.indexOf(inv.roleCode) !== -1) {
+        return {
+          success: true,
+          ok: true,
+          valid: true,
+          inviteCode: inv.inviteCode,
+          roleCode: inv.roleCode,
+          inviteeName: inv.inviteeName
+        };
+      }
+      return {
+        success: true,
+        ok: true,
+        valid: false,
+        message: 'Invalid or already used invitation code.'
+      };
+    }
+  }
+
+  return {
+    success: true,
+    ok: true,
+    valid: false,
+    message: 'Invalid or already used invitation code.'
+  };
+}
+
+function handleAdminCreateInvite_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var roleCode     = sanitizeText_(data && data.roleCode).toUpperCase();
+  var inviteeName  = sanitizeText_(data && data.inviteeName);
+  var inviteePhone = normalizePhone_(data && data.inviteePhone);
+
+  if (roleCode !== 'OSD-FC' && roleCode !== 'OSD-AC') {
+    return { success: false, error: 'Invalid roleCode. Allowed invitation roles: OSD-FC, OSD-AC.' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getOrInitInvitesSheet_(ss);
+    var rows = sheet.getDataRange().getValues();
+    var existingMap = {};
+    for (var i = 1; i < rows.length; i++) {
+      var codeKey = String(rows[i][0] || '').trim().toUpperCase();
+      if (codeKey) existingMap[codeKey] = true;
+    }
+
+    var inviteCode = generateUniqueInviteCode_(roleCode, existingMap);
+    var now = new Date().toISOString();
+
+    sheet.appendRow([
+      inviteCode,
+      roleCode,
+      inviteeName,
+      inviteePhone ? ("'" + inviteePhone) : '',
+      'Active',
+      now,
+      '',
+      ''
+    ]);
+
+    appendAuditLog_(
+      admin.userId,
+      admin.role,
+      'adminCreateInvite',
+      inviteCode,
+      'Created ' + roleCode + ' invite' + (inviteeName ? ' for ' + inviteeName : '')
+    );
+
+    return {
+      success: true,
+      ok: true,
+      invite: {
+        inviteCode: inviteCode,
+        roleCode: roleCode,
+        inviteeName: inviteeName,
+        inviteePhone: inviteePhone,
+        status: 'Active',
+        createdAt: now,
+        usedByCode: '',
+        usedAt: ''
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAdminListInvites_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var limit = Math.min(parseInt((data && data.limit), 10) || 100, 300);
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = getOrInitInvitesSheet_(ss);
+  var rows = sheet.getDataRange().getValues();
+  var invites = [];
+
+  for (var i = rows.length - 1; i >= 1 && invites.length < limit; i--) {
+    var inv = rowToInvite_(rows[i]);
+    if (!inv.inviteCode) continue;
+    invites.push(inv);
+  }
+
+  return {
+    success: true,
+    ok: true,
+    total: invites.length,
+    invites: invites
+  };
+}
+
+function handleAdminRevokeInvite_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var inviteCode = sanitizeText_(data && data.inviteCode).toUpperCase();
+  if (!inviteCode) return { success: false, error: 'inviteCode is required.' };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getOrInitInvitesSheet_(ss);
+    var rows = sheet.getDataRange().getValues();
+
+    for (var i = 1; i < rows.length; i++) {
+      var inv = rowToInvite_(rows[i]);
+      if (inv.inviteCode === inviteCode) {
+        if (inv.status !== 'Active') {
+          return { success: false, error: 'Cannot revoke invite with status: ' + inv.status };
+        }
+        var rowNum = i + 1;
+        sheet.getRange(rowNum, 5).setValue('Revoked');
+
+        appendAuditLog_(
+          admin.userId,
+          admin.role,
+          'adminRevokeInvite',
+          inviteCode,
+          'Revoked ' + inv.roleCode + ' invitation code'
+        );
+
+        inv.status = 'Revoked';
+        return {
+          success: true,
+          ok: true,
+          invite: inv,
+          message: 'Invitation code ' + inviteCode + ' revoked.'
+        };
+      }
+    }
+    return { success: false, error: 'Invitation code not found: ' + inviteCode };
   } finally {
     lock.releaseLock();
   }

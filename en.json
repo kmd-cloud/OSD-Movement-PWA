@@ -237,7 +237,17 @@
     "voluntaryNoticeBody": "Membership in OSD Connect is strictly honorary, non-remunerative, and dedicated to the self-respect and holistic upliftment of Odisha. It offers no political candidacy, municipal ticket, or governmental office.",
     "voluntaryNoticeOdia": "ସୂଚନା: ଏହା ସମ୍ପୂର୍ଣ୍ଣ ସ୍ୱେଚ୍ଛାସେବୀ ନାଗରିକ ମଞ୍ଚ ଅଟେ । କୌଣସି ରାଜନୈତିକ ସ୍ୱାର୍ଥ ନାହିଁ।",
     "invitationOnlyTag": "Invitation Only",
-    "invitationOnlyNote": "By nomination and administrative appointment only."
+    "invitationOnlyNote": "By nomination and administrative appointment only.",
+    "haveInvitePrompt": "Have an Invitation Code?",
+    "enterInviteBtn": "Enter Code",
+    "tapToEnterInvite": "Have a code? Enter Invitation Code →",
+    "inviteModalTitle": "Unlock Invitation Role",
+    "inviteModalSub": "Enter the one-time Invitation Code shared by OSD Central Command for Founding Circle (OSD-FC) or Advisory Council (OSD-AC).",
+    "inviteCodeLabel": "Invitation Code *",
+    "inviteCodePlaceholder": "e.g. FC-7K4M or AC-9P3X",
+    "inviteVerifyBtn": "Verify & Unlock Registration",
+    "inviteVerifyingBtn": "Verifying Code...",
+    "inviteCancelBtn": "Cancel"
   },
   "application": {
     "backBtn": "Back",
@@ -321,7 +331,8 @@
     "politicalPartyYes": "Yes / ହଁ",
     "politicalPartyNameLabel": "Which political party? (Enter Party Name) *",
     "politicalPartyNamePlaceholder": "Enter the full name of the political party...",
-    "politicalPartyNote": "Required for civic movement compliance & ECI registration eligibility tracking."
+    "politicalPartyNote": "Required for civic movement compliance & ECI registration eligibility tracking.",
+    "inviteVerifiedBadge": "Invitation Verified:"
   },
   "dashboard": {
     "title": "Member Portal & Digital ID",
@@ -499,7 +510,23 @@
     "targetsConfigSub": "Customize monthly goals (Members Added, Social Work, Meetings) per role.",
     "targetsSaveBtn": "Save Role Targets",
     "targetsResetBtn": "Reset Defaults",
-    "memberTargetsHeading": "Member Monthly Target Progress"
+    "memberTargetsHeading": "Member Monthly Target Progress",
+    "inviteGenHeading": "Send Role Invitation (Founding Circle / Advisory Council)",
+    "inviteGenSub": "Generate a one-time invitation code & share directly via WhatsApp or link.",
+    "inviteRoleLabel": "Invited Role Tier *",
+    "inviteeNameLabel": "Invitee Name (Optional)",
+    "inviteeNamePlaceholder": "e.g. Justice / Dr. / Shri...",
+    "inviteePhoneLabel": "Invitee Mobile / WhatsApp (Optional)",
+    "inviteePhonePlaceholder": "10-digit mobile number",
+    "generateInviteBtn": "Generate Invitation Code",
+    "recentInvitesHeading": "Recent Invitations",
+    "copyInviteBtn": "Copy Invite",
+    "shareWhatsAppBtn": "Share via WhatsApp",
+    "revokeInviteBtn": "Revoke",
+    "noInvitesYet": "No invitation codes generated yet.",
+    "inviteStatusActive": "Active",
+    "inviteStatusUsed": "Used",
+    "inviteStatusRevoked": "Revoked"
   },
   "alerts": {
     "fillRequired": "Please fill in all required fields.",
@@ -539,7 +566,13 @@
     "partySelectionRequired": "Please select whether you are currently associated with any political party.",
     "partyNameRequired": "Please enter the name of the political party.",
     "targetsSavedSuccess": "Monthly role targets saved to Google Sheets!",
-    "targetsSaveFailed": "Failed to save monthly role targets."
+    "targetsSaveFailed": "Failed to save monthly role targets.",
+    "inviteCodeRequired": "Please enter your invitation code.",
+    "inviteInvalid": "Invalid or already used invitation code.",
+    "inviteVerified": "Invitation code verified! Form unlocked.",
+    "inviteCreated": "Invitation code generated successfully!",
+    "inviteCopied": "Invitation message, code & link copied!",
+    "inviteRevoked": "Invitation code revoked."
   },
   "header": {
     "logoutBtn": "Log Out",

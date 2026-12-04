@@ -237,7 +237,17 @@
     "voluntaryNoticeBody": "ଓଏସଡି କନେକ୍ଟର ସଦସ୍ୟତା ସମ୍ପୂର୍ଣ୍ଣ ସ୍ୱେଚ୍ଛାକୃତ, ଅବୈତନିକ ଏବଂ ଓଡ଼ିଶାର ସ୍ୱାଭିମାନ ଓ ସାମଗ୍ରିକ ବିକାଶ ପାଇଁ ଉତ୍ସର୍ଗୀକୃତ। ଏହା କୌଣସି ରାଜନୈତିକ ପ୍ରାର୍ଥୀତ୍ୱ କିମ୍ବା ସରକାରୀ ପଦବୀ ପ୍ରଦାନ କରେ ନାହିଁ।",
     "voluntaryNoticeOdia": "ସୂଚନା: ଏହା ସମ୍ପୂର୍ଣ୍ଣ ସ୍ୱେଚ୍ଛାସେବୀ ନାଗରିକ ମଞ୍ଚ ଅଟେ । କୌଣସି ରାଜନୈତିକ ସ୍ୱାର୍ଥ ନାହିଁ।",
     "invitationOnlyTag": "କେବଳ ନିମନ୍ତ୍ରଣ କ୍ରମେ",
-    "invitationOnlyNote": "କେବଳ ମନୋନୟନ ଓ ପ୍ରଶାସନିକ ନିଯୁକ୍ତି ଦ୍ୱାରା।"
+    "invitationOnlyNote": "କେବଳ ମନୋନୟନ ଓ ପ୍ରଶାସନିକ ନିଯୁକ୍ତି ଦ୍ୱାରା।",
+    "haveInvitePrompt": "ଆପଣଙ୍କ ପାଖରେ ନିମନ୍ତ୍ରଣ କୋଡ୍ ଅଛି କି?",
+    "enterInviteBtn": "କୋଡ୍ ଦିଅନ୍ତୁ",
+    "tapToEnterInvite": "କୋଡ୍ ଅଛି କି? ନିମନ୍ତ୍ରଣ କୋଡ୍ ଦିଅନ୍ତୁ →",
+    "inviteModalTitle": "ନିମନ୍ତ୍ରଣ ଭୂମିକା ଅନଲକ୍ କରନ୍ତୁ",
+    "inviteModalSub": "ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ (OSD-FC) କିମ୍ବା ଉପଦେଷ୍ଟା ପରିଷଦ (OSD-AC) ପାଇଁ ଓଏସଡି ଦ୍ୱାରା ପଠାଯାଇଥିବା ଏକକାଳୀନ ନିମନ୍ତ୍ରଣ କୋଡ୍ ଦିଅନ୍ତୁ।",
+    "inviteCodeLabel": "ନିମନ୍ତ୍ରଣ କୋଡ୍ *",
+    "inviteCodePlaceholder": "ଉଦାହରଣ: FC-7K4M କିମ୍ବା AC-9P3X",
+    "inviteVerifyBtn": "ଯାଞ୍ଚ କରି ଫର୍ମ ଖୋଲନ୍ତୁ",
+    "inviteVerifyingBtn": "ଯାଞ୍ଚ ଚାଲିଛି...",
+    "inviteCancelBtn": "ବାତିଲ କରନ୍ତୁ"
   },
   "application": {
     "backBtn": "ପଛକୁ",
@@ -321,7 +331,8 @@
     "politicalPartyYes": "Yes / ହଁ",
     "politicalPartyNameLabel": "କେଉଁ ରାଜନୈତିକ ଦଳ? (ଦଳର ନାମ ଲେଖନ୍ତୁ) *",
     "politicalPartyNamePlaceholder": "ରାଜନୈତିକ ଦଳର ସମ୍ପୂର୍ଣ୍ଣ ନାମ ଲେଖନ୍ତୁ...",
-    "politicalPartyNote": "ନାଗରିକ ଆନ୍ଦୋଳନ ସ୍ୱଚ୍ଛତା ଏବଂ ଇସିଆଇ (ECI) ପଞ୍ଜୀକରଣ ଯୋଗ୍ୟତା ଯାଞ୍ଚ ପାଇଁ ଆବଶ୍ୟକ।"
+    "politicalPartyNote": "ନାଗରିକ ଆନ୍ଦୋଳନ ସ୍ୱଚ୍ଛତା ଏବଂ ଇସିଆଇ (ECI) ପଞ୍ଜୀକରଣ ଯୋଗ୍ୟତା ଯାଞ୍ଚ ପାଇଁ ଆବଶ୍ୟକ।",
+    "inviteVerifiedBadge": "ନିମନ୍ତ୍ରଣ ପ୍ରମାଣିତ:"
   },
   "dashboard": {
     "title": "ସଦସ୍ୟ ପୋର୍ଟାଲ ଓ ଡିଜିଟାଲ ଆଇଡି",
@@ -499,7 +510,23 @@
     "targetsConfigSub": "ପ୍ରତ୍ୟେକ ଭୂମିକା ପାଇଁ ମାସିକ ଲକ୍ଷ୍ୟ (ସଦସ୍ୟ ଯୋଗ, ସାମାଜିକ କାର୍ଯ୍ୟ, ବୈଠକ) ପରିବର୍ତ୍ତନ କରନ୍ତୁ।",
     "targetsSaveBtn": "ମାସିକ ଲକ୍ଷ୍ୟ ସଂରକ୍ଷଣ କରନ୍ତୁ",
     "targetsResetBtn": "ଡିଫଲ୍ଟ ରିସେଟ୍",
-    "memberTargetsHeading": "ସଦସ୍ୟଙ୍କ ମାସିକ ଲକ୍ଷ୍ୟ ପ୍ରଗତି"
+    "memberTargetsHeading": "ସଦସ୍ୟଙ୍କ ମାସିକ ଲକ୍ଷ୍ୟ ପ୍ରଗତି",
+    "inviteGenHeading": "ଭୂମିକା ନିମନ୍ତ୍ରଣ ପଠାନ୍ତୁ (ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ / ଉପଦେଷ୍ଟା ପରିଷଦ)",
+    "inviteGenSub": "ଏକକାଳୀନ ନିମନ୍ତ୍ରଣ କୋଡ୍ ସୃଷ୍ଟି କରନ୍ତୁ ଏବଂ ହ୍ୱାଟ୍ସଆପ୍ କିମ୍ବା ଲିଙ୍କ୍ ମାଧ୍ୟମରେ ପଠାନ୍ତୁ।",
+    "inviteRoleLabel": "ନିମନ୍ତ୍ରିତ ଭୂମିକା *",
+    "inviteeNameLabel": "ନିମନ୍ତ୍ରିତ ବ୍ୟକ୍ତିଙ୍କ ନାମ (ଇଚ୍ଛାଧୀନ)",
+    "inviteeNamePlaceholder": "ଉଦାହରଣ: ଡ. / ଶ୍ରୀ...",
+    "inviteePhoneLabel": "ମୋବାଇଲ୍ / ହ୍ୱାଟ୍ସଆପ୍ ନମ୍ବର (ଇଚ୍ଛାଧୀନ)",
+    "inviteePhonePlaceholder": "୧୦ ଅଙ୍କ ବିଶିଷ୍ଟ ମୋବାଇଲ୍ ନମ୍ବର",
+    "generateInviteBtn": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ସୃଷ୍ଟି କରନ୍ତୁ",
+    "recentInvitesHeading": "ସାମ୍ପ୍ରତିକ ନିମନ୍ତ୍ରଣ ତାଲିକା",
+    "copyInviteBtn": "କୋଡ୍ ଓ ଲିଙ୍କ୍ କପି",
+    "shareWhatsAppBtn": "ହ୍ୱାଟ୍ସଆପ୍‌ରେ ପଠାନ୍ତୁ",
+    "revokeInviteBtn": "ବାତିଲ (Revoke)",
+    "noInvitesYet": "ଏପର୍ଯ୍ୟନ୍ତ କୌଣସି ନିମନ୍ତ୍ରଣ କୋଡ୍ ସୃଷ୍ଟି ହୋଇନାହିଁ।",
+    "inviteStatusActive": "ସକ୍ରିୟ (Active)",
+    "inviteStatusUsed": "ବ୍ୟବହୃତ (Used)",
+    "inviteStatusRevoked": "ରଦ୍ଦ (Revoked)"
   },
   "alerts": {
     "fillRequired": "ଦୟାକରି ସମସ୍ତ ଆବଶ୍ୟକୀୟ ଘର ପୂରଣ କରନ୍ତୁ।",
@@ -539,7 +566,13 @@
     "partySelectionRequired": "ଆପଣ କୌଣସି ରାଜନୈତିକ ଦଳ ସହିତ ଜଡ଼ିତ କି ନାହିଁ ଦୟାକରି ଚୟନ କରନ୍ତୁ।",
     "partyNameRequired": "ଦୟାକରି ରାଜନୈତିକ ଦଳର ନାମ ଲେଖନ୍ତୁ।",
     "targetsSavedSuccess": "ମାସିକ ଭୂମିକା ଲକ୍ଷ୍ୟ Google Sheets ରେ ସଂରକ୍ଷିତ ହୋଇଛି!",
-    "targetsSaveFailed": "ମାସିକ ଭୂମିକା ଲକ୍ଷ୍ୟ ସଂରକ୍ଷଣ ବିଫଳ ହେଲା।"
+    "targetsSaveFailed": "ମାସିକ ଭୂମିକା ଲକ୍ଷ୍ୟ ସଂରକ୍ଷଣ ବିଫଳ ହେଲା।",
+    "inviteCodeRequired": "ଦୟାକରି ଆପଣଙ୍କ ନିମନ୍ତ୍ରଣ କୋଡ୍ ଦିଅନ୍ତୁ।",
+    "inviteInvalid": "ଅବୈଧ କିମ୍ବା ପୂର୍ବରୁ ବ୍ୟବହୃତ ନିମନ୍ତ୍ରଣ କୋଡ୍।",
+    "inviteVerified": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ପ୍ରମାଣିତ ହେଲା! ଫର୍ମ ଖୋଲିଗଲା।",
+    "inviteCreated": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ସଫଳତାର ସହ ସୃଷ୍ଟି ହେଲା!",
+    "inviteCopied": "ନିମନ୍ତ୍ରଣ ବାର୍ତ୍ତା, କୋଡ୍ ଏବଂ ଲିଙ୍କ୍ କପି ହୋଇଛି!",
+    "inviteRevoked": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ରଦ୍ଦ କରାଗଲା।"
   },
   "header": {
     "logoutBtn": "ଲଗ୍ ଆଉଟ୍",
