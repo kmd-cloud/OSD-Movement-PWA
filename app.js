@@ -3,12 +3,51 @@
  * Main Application Logic & State Management
  */
 
+// Default Monthly Targets per Role (Members Added, Social Work, Meetings Conducted)
+const DEFAULT_ROLE_TARGETS = {
+  'OSD-PM':    { membersAdded: 2,  socialWork: 1, meetings: 1 },
+  'OSD-COORD': { membersAdded: 15, socialWork: 4, meetings: 4 },
+  'OSD-LDR':   { membersAdded: 40, socialWork: 6, meetings: 6 },
+  'OSD-SUP':   { membersAdded: 5,  socialWork: 2, meetings: 1 },
+  'OSD-PE':    { membersAdded: 3,  socialWork: 2, meetings: 2 },
+  'OSD-VOL':   { membersAdded: 15, socialWork: 4, meetings: 4 },
+  'OSD-AM':    { membersAdded: 5,  socialWork: 2, meetings: 2 },
+  'OSD-FC':    { membersAdded: 25, socialWork: 4, meetings: 4 },
+  'OSD-AC':    { membersAdded: 5,  socialWork: 2, meetings: 2 }
+};
+
+function loadInitialRoleTargets() {
+  const merged = {};
+  Object.keys(DEFAULT_ROLE_TARGETS).forEach(k => {
+    merged[k] = { ...DEFAULT_ROLE_TARGETS[k] };
+  });
+  try {
+    const raw = localStorage.getItem('osd_role_targets');
+    if (raw && raw !== 'undefined' && raw !== 'null') {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(parsed).forEach(k => {
+          if (parsed[k] && typeof parsed[k] === 'object') {
+            merged[k] = {
+              membersAdded: Math.max(0, parseInt(parsed[k].membersAdded, 10) || 0),
+              socialWork: Math.max(0, parseInt(parsed[k].socialWork, 10) || 0),
+              meetings: Math.max(0, parseInt(parsed[k].meetings, 10) || 0)
+            };
+          }
+        });
+      }
+    }
+  } catch (_) {}
+  return merged;
+}
+
 // Global State
 const STATE = {
   lang: localStorage.getItem('osd_lang') || 'en',
   translations: {},
   currentScreen: 'splash', // splash, home, roles, apply, dashboard, work-log, admin
-  selectedRole: 'OSD-VOL',
+  selectedRole: 'OSD-PM',
+  roleTargets: loadInitialRoleTargets(),
   memberToken: (function() {
     try {
       const t = localStorage.getItem('osd_member_token');
@@ -52,6 +91,150 @@ const STATE = {
   selectedPillar: null,
   registrationPhoto: ''
 };
+
+function escapeHtml(str) {
+  return String(str === undefined || str === null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function syncRoleTargetsFromResponse(targets) {
+  if (!targets || typeof targets !== 'object') return;
+  const merged = {};
+  Object.keys(DEFAULT_ROLE_TARGETS).forEach(k => {
+    merged[k] = { ...DEFAULT_ROLE_TARGETS[k] };
+  });
+  Object.keys(targets).forEach(k => {
+    if (targets[k] && typeof targets[k] === 'object') {
+      merged[k] = {
+        membersAdded: Math.max(0, parseInt(targets[k].membersAdded, 10) || 0),
+        socialWork: Math.max(0, parseInt(targets[k].socialWork, 10) || 0),
+        meetings: Math.max(0, parseInt(targets[k].meetings, 10) || 0)
+      };
+    }
+  });
+  STATE.roleTargets = merged;
+  try {
+    localStorage.setItem('osd_role_targets', JSON.stringify(merged));
+  } catch (_) {}
+}
+
+function getRoleTargetsForRole(roleCode) {
+  const key = String(roleCode || 'OSD-PM').toUpperCase();
+  const map = STATE.roleTargets || DEFAULT_ROLE_TARGETS;
+  return map[key] || DEFAULT_ROLE_TARGETS[key] || DEFAULT_ROLE_TARGETS['OSD-PM'];
+}
+
+function normalizeClientWorkCategory(rawCat, activityText) {
+  const c = String(rawCat || '').trim();
+  if (c === 'membersAdded' || c === 'socialWork' || c === 'meetings') return c;
+  const lower = (c + ' ' + String(activityText || '')).toLowerCase();
+  if (lower.includes('member') || lower.includes('onboard') || lower.includes('recruit') || lower.includes('outreach')) {
+    return 'membersAdded';
+  }
+  if (lower.includes('meeting') || lower.includes('assembly') || lower.includes('town hall')) {
+    return 'meetings';
+  }
+  return 'socialWork';
+}
+
+function computeCurrentMonthProgress(workLogs) {
+  const monthPrefix = new Date().toISOString().slice(0, 7);
+  const progress = { membersAdded: 0, socialWork: 0, meetings: 0, totalLogs: 0 };
+  if (!Array.isArray(workLogs)) return progress;
+  workLogs.forEach(log => {
+    if (!log) return;
+    const logDate = String(log.date || '').slice(0, 7);
+    const loggedMonth = String(log.loggedAt || '').slice(0, 7);
+    const m = logDate || loggedMonth;
+    if (m !== monthPrefix) return;
+    const cat = normalizeClientWorkCategory(log.category, log.activity);
+    const cnt = Math.max(1, parseInt(log.count, 10) || 1);
+    progress[cat] = (progress[cat] || 0) + cnt;
+    progress.totalLogs++;
+  });
+  return progress;
+}
+
+function renderMonthlyTargetsCardHTML(roleCode, progressObj, compact = false) {
+  const tr = STATE.translations[STATE.lang] || {};
+  const dashTr = tr.dashboard || {};
+  const rolesTr = tr.roles || {};
+  const targets = getRoleTargetsForRole(roleCode);
+  const progress = progressObj || { membersAdded: 0, socialWork: 0, meetings: 0 };
+  const roleInfo = rolesTr[roleCode] || {};
+  const monthLabel = new Date().toLocaleDateString(STATE.lang === 'or' ? 'en-IN' : 'en-IN', { month: 'short', year: 'numeric' });
+
+  const metrics = [
+    {
+      key: 'membersAdded',
+      icon: 'person_add',
+      label: dashTr.membersAddedLabel || (STATE.lang === 'or' ? 'ନୂତନ ସଦସ୍ୟ ଯୋଗଦାନ' : 'Members Added'),
+      actual: Number(progress.membersAdded) || 0,
+      target: Number(targets.membersAdded) || 0
+    },
+    {
+      key: 'socialWork',
+      icon: 'volunteer_activism',
+      label: dashTr.socialWorkLabel || (STATE.lang === 'or' ? 'ସାମାଜିକ କାର୍ଯ୍ୟ / ଅଭିଯାନ' : 'Social Work / Civic Drives'),
+      actual: Number(progress.socialWork) || 0,
+      target: Number(targets.socialWork) || 0
+    },
+    {
+      key: 'meetings',
+      icon: 'groups',
+      label: dashTr.meetingsLabel || (STATE.lang === 'or' ? 'ବୈଠକ ପରିଚାଳନା' : 'Meetings Conducted'),
+      actual: Number(progress.meetings) || 0,
+      target: Number(targets.meetings) || 0
+    }
+  ];
+
+  return `
+    <div class="bg-[#FFFDF8] rounded-xl ${compact ? 'p-3' : 'p-4'} shadow-sm border border-[#E2DAC8] space-y-2.5">
+      <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2 gap-2">
+        <div class="min-w-0">
+          <h4 class="text-xs font-bold text-[#00433E] uppercase tracking-wide flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[17px] text-[#835400]">track_changes</span>
+            <span class="truncate">${dashTr.monthlyTargetsHeading || 'Monthly Civic Activity Targets'}</span>
+          </h4>
+          <p class="text-[10px] text-[#3F4947] mt-0.5 truncate">
+            ${roleInfo.title || roleCode} (${roleCode}) • ${monthLabel}
+          </p>
+        </div>
+        <span class="text-[10px] font-bold bg-[#FAF2ED] text-[#835400] px-2 py-0.5 rounded-full border border-[#E2DAC8] flex-shrink-0">
+          ${monthLabel}
+        </span>
+      </div>
+
+      <div class="space-y-2.5">
+        ${metrics.map(m => {
+          const pct = m.target > 0 ? Math.min(100, Math.round((m.actual / m.target) * 100)) : 100;
+          const isMet = m.actual >= m.target && m.target > 0;
+          return `
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold text-[#1E1B18] flex items-center gap-1">
+                  <span class="material-symbols-outlined text-[14px] ${isMet ? 'text-[#0E5C56]' : 'text-[#835400]'}">${m.icon}</span>
+                  <span>${m.label}</span>
+                </span>
+                <span class="font-mono font-bold ${isMet ? 'text-[#0E5C56]' : 'text-[#00433E]'}">
+                  ${m.actual} / ${m.target}
+                  ${isMet ? `<span class="ml-1 text-[9.5px] bg-[#ABEFE7] text-[#00201D] px-1.5 py-0.2 rounded-full">✓</span>` : ''}
+                </span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-[#EEE7E1] overflow-hidden">
+                <div class="h-full rounded-full transition-all duration-300 ${isMet ? 'bg-[#0E5C56]' : 'bg-[#E8A33D]'}" style="width: ${pct}%;"></div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
 
 // API Helper
 async function apiCall(action, data = {}, token = '') {
@@ -652,8 +835,8 @@ function drawDigitalIdCard(member, memberPhoto = '') {
       'OSD-VOL': 'Volunteer • ସ୍ୱେଚ୍ଛାସେବୀ',
       'OSD-PM': 'Primary Member • ପ୍ରାଥମିକ ସଦସ୍ୟ',
       'OSD-AM': 'Active Member • ସକ୍ରିୟ ସଦସ୍ୟ',
-      'OSD-COORD': 'Local Coordinator • ଆଞ୍ଚଳିକ ସଂଯୋଜକ',
-      'OSD-LDR': 'Leadership Aspirant • ନେତୃତ୍ୱ ଆକାଂକ୍ଷୀ',
+      'OSD-COORD': 'Field Coordinator • କ୍ଷେତ୍ର ସଂଯୋଜକ',
+      'OSD-LDR': 'Leadership / Committee • ନେତୃତ୍ୱ / କମିଟି',
       'OSD-SUP': 'Supporter • ସମର୍ଥକ',
       'OSD-FC': 'Founding Circle • ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ',
       'OSD-PE': 'Professional Expert • ବୃତ୍ତିଗତ ବିଶେଷଜ୍ଞ',
@@ -1587,15 +1770,23 @@ function renderRolesScreen() {
   }
 
   const publicRoleKeys = [
-    'OSD-VOL',
     'OSD-PM',
-    'OSD-AM',
     'OSD-COORD',
     'OSD-LDR',
     'OSD-SUP',
-    'OSD-FC',
     'OSD-PE'
   ];
+
+  const roleIconMap = {
+    'OSD-PM': 'badge',
+    'OSD-COORD': 'flag',
+    'OSD-LDR': 'groups',
+    'OSD-SUP': 'campaign',
+    'OSD-PE': 'engineering'
+  };
+
+  const fcRole = rolesTr['OSD-FC'] || {};
+  const acRole = rolesTr['OSD-AC'] || {};
 
   container.innerHTML = `
     <div class="flex flex-col w-full pb-28 pt-3 max-w-[520px] mx-auto px-3.5 space-y-3.5">
@@ -1615,7 +1806,7 @@ function renderRolesScreen() {
           <div class="bg-[#FEB64E] h-full rounded-full w-1/2"></div>
         </div>
         <span class="text-[10px] text-[#3F4947] mt-1 block font-medium">
-          ${regTr.stepSubtitle || 'Choose 1 Tier • 8 Public Roles + 1 Invitation Tier'}
+          ${regTr.stepSubtitle || 'Choose 1 Tier • 5 Open Roles + 2 Invitation Tiers'}
         </span>
       </div>
 
@@ -1638,18 +1829,17 @@ function renderRolesScreen() {
         </div>
       </div>
 
-      <!-- Role Selection Cards -->
+      <!-- 5 Streamlined Open Role Selection Cards -->
       <div class="space-y-2.5">
         ${publicRoleKeys.map(key => {
           const r = rolesTr[key] || {};
           const isSelected = STATE.selectedRole === key;
+          const iconName = roleIconMap[key] || 'groups';
           return `
             <div onclick="selectAndProceedRole('${key}')" class="bg-[#FFFDF8] rounded-xl p-3.5 shadow-sm border ${isSelected ? 'border-2 border-[#00433E] bg-[#ABefe7]/10' : 'border-[#E2DAC8]'} cursor-pointer hover:border-[#E8A33D] active:scale-[0.99] transition-all">
               <div class="flex items-start justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <span class="material-symbols-outlined text-[20px] text-[#00433E]">
-                    ${key === 'OSD-FC' ? 'workspace_premium' : (key === 'OSD-PE' ? 'engineering' : (key === 'OSD-COORD' ? 'flag' : 'groups'))}
-                  </span>
+                  <span class="material-symbols-outlined text-[20px] text-[#00433E]">${iconName}</span>
                   <div>
                     <h4 class="text-sm font-bold text-[#1E1B18]">${r.title || key}</h4>
                     <span class="text-xs text-[#835400] font-semibold">${r.odiaTitle || ''}</span>
@@ -1672,14 +1862,34 @@ function renderRolesScreen() {
           `;
         }).join('')}
 
+        <!-- Founding Circle (Invitation / Admin-Assigned Only) -->
+        <div class="bg-[#FAF2ED] rounded-xl p-3.5 shadow-inner border border-[#E2DAC8] opacity-90 select-none">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[20px] text-[#835400]">workspace_premium</span>
+              <div>
+                <h4 class="text-sm font-bold text-[#714800]">${fcRole.title || 'Founding Circle'}</h4>
+                <span class="text-xs text-[#3F4947] font-semibold">${fcRole.odiaTitle || 'ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ'} (OSD-FC)</span>
+              </div>
+            </div>
+            <span class="bg-[#835400] text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+              <span class="material-symbols-outlined text-[11px]">lock</span>
+              ${regTr.invitationOnlyTag || 'Invitation Only'}
+            </span>
+          </div>
+          <p class="text-[11px] text-[#3F4947] mt-1.5 leading-snug">
+            ${fcRole.desc || 'Civic patron, initial guarantor & ideological archivist.'} ${regTr.invitationOnlyNote || 'By nomination and administrative appointment only.'}
+          </p>
+        </div>
+
         <!-- Advisory Council (Invitation Only) -->
         <div class="bg-[#FAF2ED] rounded-xl p-3.5 shadow-inner border border-[#E2DAC8] opacity-90 select-none">
           <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="material-symbols-outlined text-[20px] text-[#7A1F2B]">lock</span>
               <div>
-                <h4 class="text-sm font-bold text-[#7A1F2B]">Advisory Council</h4>
-                <span class="text-xs text-[#3F4947] font-semibold">ଉପଦେଷ୍ଟା ପରିଷଦ (OSD-AC)</span>
+                <h4 class="text-sm font-bold text-[#7A1F2B]">${acRole.title || 'Advisory Council'}</h4>
+                <span class="text-xs text-[#3F4947] font-semibold">${acRole.odiaTitle || 'ଉପଦେଷ୍ଟା ପରିଷଦ'} (OSD-AC)</span>
               </div>
             </div>
             <span class="bg-[#7A1F2B] text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
@@ -1688,7 +1898,7 @@ function renderRolesScreen() {
             </span>
           </div>
           <p class="text-[11px] text-[#3F4947] mt-1.5 leading-snug">
-            Venerable state dignitaries, retired jurists, and Padma laureates. ${regTr.invitationOnlyNote || 'By nomination only.'}
+            ${acRole.desc || 'Venerable state dignitaries, retired jurists, and Padma laureates.'} ${regTr.invitationOnlyNote || 'By nomination only.'}
           </p>
         </div>
       </div>
@@ -2025,6 +2235,27 @@ function renderApplyScreen() {
             ${appTr.section5Title || '5. Declarations & Consents'}
           </h4>
 
+          <!-- Political Party Membership Disclosure (ECI Eligibility Tracking) -->
+          <div class="p-3 rounded-lg bg-[#FAF2ED] border border-[#E2DAC8] space-y-2">
+            <label class="block text-xs font-bold text-[#1E1B18]">
+              ${appTr.politicalPartyLabel || 'Are you currently associated with or holding membership in any political party? *'}
+            </label>
+            <select id="reg-party-member" required onchange="handlePoliticalPartyChange(this.value)" class="w-full h-11 px-2.5 rounded-lg bg-white text-xs font-semibold text-[#1E1B18] border border-[#E2DAC8] focus:outline-none focus:border-[#00433E]">
+              <option value="" disabled selected>${appTr.politicalPartySelectDefault || 'Select Yes / No (ହଁ / ନାହିଁ ବାଛନ୍ତୁ)'}</option>
+              <option value="No">${appTr.politicalPartyNo || 'No / ନାହିଁ'}</option>
+              <option value="Yes">${appTr.politicalPartyYes || 'Yes / ହଁ'}</option>
+            </select>
+            <div id="reg-party-name-container" class="hidden pt-1">
+              <label class="block text-xs font-bold text-[#835400] mb-1">
+                ${appTr.politicalPartyNameLabel || 'Which political party? (Enter Party Name) *'}
+              </label>
+              <input id="reg-party-name" type="text" placeholder="${appTr.politicalPartyNamePlaceholder || 'Enter the full name of the political party...'}" class="w-full h-11 px-3 rounded-lg bg-white text-xs text-[#1E1B18] border border-[#E8A33D] focus:outline-none focus:border-[#00433E]">
+            </div>
+            <p class="text-[10px] text-[#3F4947]">
+              ${appTr.politicalPartyNote || 'Required for civic movement compliance & ECI registration eligibility tracking.'}
+            </p>
+          </div>
+
           <!-- Conditional Working-Professionals Declaration (for OSD-FC and OSD-PE) -->
           ${isExecutiveRole ? `
             <div class="p-3 rounded-lg bg-[#FAF2ED] border border-[#E8A33D] space-y-1">
@@ -2093,7 +2324,7 @@ function handleDistrictChange(district) {
   const panchManualInput = document.getElementById('reg-panchayat-manual');
   if (panchManualInput) panchManualInput.value = '';
 
-  const appTr = (typeof I18N !== 'undefined' && I18N[STATE.lang] && I18N[STATE.lang].application) || {};
+  const appTr = (STATE.translations && STATE.translations[STATE.lang] && STATE.translations[STATE.lang].application) || {};
 
   // 1. Populate Constituencies
   if (constSelect) {
@@ -2151,7 +2382,7 @@ function handleBlockChange(blockVal) {
   const panchayatSelect = document.getElementById('reg-panchayat-select');
   const blockManualCont = document.getElementById('reg-block-manual-container');
   const panchManualCont = document.getElementById('reg-panchayat-manual-container');
-  const appTr = (typeof I18N !== 'undefined' && I18N[STATE.lang] && I18N[STATE.lang].application) || {};
+  const appTr = (STATE.translations && STATE.translations[STATE.lang] && STATE.translations[STATE.lang].application) || {};
 
   // If user selected manual entry for Block
   if (blockVal === '__OTHER__') {
@@ -2297,6 +2528,21 @@ function togglePasswordView(inputId, btn) {
 }
 
 
+function handlePoliticalPartyChange(val) {
+  const container = document.getElementById('reg-party-name-container');
+  const input = document.getElementById('reg-party-name');
+  if (!container || !input) return;
+  if (val === 'Yes') {
+    container.classList.remove('hidden');
+    input.required = true;
+    setTimeout(() => input.focus(), 50);
+  } else {
+    container.classList.add('hidden');
+    input.required = false;
+    input.value = '';
+  }
+}
+
 // Handle registration photo selection
 async function handleRegistrationPhotoSelect(input) {
   if (!input || !input.files || !input.files[0]) return;
@@ -2394,6 +2640,10 @@ async function handleRegisterSubmit() {
   const password = document.getElementById('reg-password')?.value;
   const confirmPassword = document.getElementById('reg-confirm-password')?.value;
 
+  const politicalPartyMember = document.getElementById('reg-party-member')?.value || '';
+  const politicalPartyNameRaw = document.getElementById('reg-party-name')?.value.trim() || '';
+  const politicalPartyName = (politicalPartyMember === 'Yes') ? politicalPartyNameRaw : 'None';
+
   const oathConsent = document.getElementById('reg-oath-decl')?.checked;
   const transferConsent = document.getElementById('reg-transfer-decl')?.checked;
   const profDecl = document.getElementById('reg-prof-decl')?.checked;
@@ -2415,6 +2665,15 @@ async function handleRegisterSubmit() {
   }
   if (password !== confirmPassword) {
     showToast(t('alerts.passwordsMismatch', 'Passwords do not match.'), 'error');
+    return;
+  }
+  if (politicalPartyMember !== 'Yes' && politicalPartyMember !== 'No') {
+    showToast(t('alerts.partySelectionRequired', 'Please select whether you are currently associated with any political party.'), 'error');
+    return;
+  }
+  if (politicalPartyMember === 'Yes' && !politicalPartyNameRaw) {
+    showToast(t('alerts.partyNameRequired', 'Please enter the name of the political party.'), 'error');
+    document.getElementById('reg-party-name')?.focus();
     return;
   }
   if (!oathConsent) {
@@ -2452,6 +2711,8 @@ async function handleRegisterSubmit() {
     occupation,
     skills: selectedSkills.join(', '),
     reason,
+    politicalPartyMember,
+    politicalPartyName,
     standardDeclaration: true,
     leadershipDeclaration: (STATE.selectedRole === 'OSD-LDR' || STATE.selectedRole === 'OSD-COORD'),
     workingProfessionalDeclaration: Boolean(profDecl),
@@ -2467,6 +2728,7 @@ async function handleRegisterSubmit() {
   }
 
   if (res && res.success) {
+    if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
     showToast((t('alerts.registrationSuccess') || 'Registration submitted! OSD Code: ') + res.code, 'success');
     STATE.memberToken = res.token || '';
     STATE.member = res.member || {
@@ -2476,7 +2738,9 @@ async function handleRegisterSubmit() {
       type: STATE.selectedRole,
       status: 'Pending',
       district,
-      constituency
+      constituency,
+      politicalPartyMember,
+      politicalPartyName
     };
     if (STATE.registrationPhoto) {
       localStorage.setItem('osd_member_photo_' + res.code, STATE.registrationPhoto);
@@ -2846,7 +3110,7 @@ function renderDashboardScreen() {
                   </label>
                   <select id="role-change-target" required class="w-full h-9 px-2 rounded-lg bg-[#FAF2ED] text-xs font-bold text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
                     <option value="">-- Choose New Role --</option>
-                    ${['OSD-VOL', 'OSD-PM', 'OSD-AM', 'OSD-COORD', 'OSD-LDR', 'OSD-SUP', 'OSD-FC', 'OSD-PE'].filter(k => k !== member.type).map(rKey => `
+                    ${['OSD-PM', 'OSD-COORD', 'OSD-LDR', 'OSD-SUP', 'OSD-PE'].filter(k => k !== member.type).map(rKey => `
                       <option value="${rKey}">${rolesTr[rKey]?.title || rKey} (${rKey})</option>
                     `).join('')}
                   </select>
@@ -2931,6 +3195,16 @@ function renderDashboardScreen() {
             <span class="text-[10px] text-[#3F4947] block">Phone Number</span>
             <span class="font-bold text-[#1E1B18]">+${member.phone || '-'}</span>
           </div>
+          <div class="col-span-2 pt-1 border-t border-[#EEE7E1]">
+            <span class="text-[10px] text-[#3F4947] block">${dashTr.politicalPartyBadge || 'Political Party Affiliation:'}</span>
+            <span class="font-bold ${(member.politicalPartyMember || member.details?.politicalPartyMember) === 'Yes' ? 'text-[#835400]' : 'text-[#0E5C56]'}">
+              ${(member.politicalPartyMember || member.details?.politicalPartyMember) === 'Yes'
+                ? `${t('admin.partyBadgePrefix', 'Party:')} ${escapeHtml(member.politicalPartyName || member.details?.politicalPartyName || 'Yes')}`
+                : ((member.politicalPartyMember || member.details?.politicalPartyMember) === 'No'
+                  ? (t('admin.eciEligibleBadge', 'ECI Eligible — No Party'))
+                  : (t('admin.eciNotSpecified', 'Not Specified')))}
+            </span>
+          </div>
         </div>
 
         <!-- Editable Form (Hidden by default) -->
@@ -2968,6 +3242,11 @@ function renderDashboardScreen() {
         </form>
       </div>
 
+      <!-- Role-Based Monthly Activity Targets Progress -->
+      <div id="dashboard-monthly-targets-container">
+        ${renderMonthlyTargetsCardHTML(member.type, computeCurrentMonthProgress(STATE.myWorkLogs))}
+      </div>
+
       <!-- Quick Action: Grassroots Log Link -->
       <button onclick="navigateTo('work-log')" class="w-full py-3 px-4 bg-[#FAF2ED] hover:bg-[#EEE7E1] text-[#00433E] rounded-xl font-bold text-xs border border-[#E2DAC8] flex items-center justify-between shadow-sm">
         <span class="flex items-center gap-2">
@@ -2978,6 +3257,9 @@ function renderDashboardScreen() {
       </button>
     </div>
   `;
+
+  // Non-blocking sync of work logs to populate live monthly target progress bars
+  fetchMyWorkLogs(false);
 
   // Draw the Digital ID Card & Certificate right after DOM is ready (gated on approval)
   setTimeout(() => {
@@ -3032,6 +3314,7 @@ async function handleMemberLogin() {
   }
 
   if (res && res.success) {
+    if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
     STATE.memberToken = res.token;
     STATE.member = res.member;
     const localPhoto = (STATE.member && STATE.member.code) ? localStorage.getItem('osd_member_photo_' + STATE.member.code) : '';
@@ -3059,6 +3342,7 @@ async function syncMemberProfile() {
   try {
     const res = await apiCall('getMyProfile', {}, STATE.memberToken);
     if (res && res.success && res.member) {
+      if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
       const currentStatus = STATE.member ? STATE.member.status : '';
       const newStatus = res.member.status || currentStatus;
       const localPhoto = (STATE.member && STATE.member.code) ? localStorage.getItem('osd_member_photo_' + STATE.member.code) : '';
@@ -3278,7 +3562,44 @@ async function handleProfileUpdate() {
 // ----------------------------------------------------------------------------
 // 6. Grassroots Work Log Screen (logWork, getMyWorkLogs)
 // ----------------------------------------------------------------------------
+let selectedWorkCategory = 'socialWork'; // 'membersAdded' | 'socialWork' | 'meetings'
 let selectedWorkDomain = 'Heritage Protection';
+
+function getWorkCategoryLabel(cat) {
+  const tr = STATE.translations[STATE.lang] || {};
+  const workTr = tr.workLog || {};
+  if (cat === 'membersAdded') {
+    return workTr.catMembersAdded || (STATE.lang === 'or' ? 'ସଦସ୍ୟ ଯୋଗଦାନ / ଜନସମ୍ପର୍କ' : 'Member Onboarding / Outreach');
+  }
+  if (cat === 'meetings') {
+    return workTr.catMeetings || (STATE.lang === 'or' ? 'ବୈଠକ ପରିଚାଳନା' : 'Meeting Conducted');
+  }
+  return workTr.catSocialWork || (STATE.lang === 'or' ? 'ସାମାଜିକ କାର୍ଯ୍ୟ / ନାଗରିକ ଅଭିଯାନ' : 'Social Work / Civic Drive');
+}
+
+function renderWorkCategoryChips() {
+  const cats = [
+    { key: 'membersAdded', icon: 'person_add' },
+    { key: 'socialWork', icon: 'volunteer_activism' },
+    { key: 'meetings', icon: 'groups' }
+  ];
+  return cats.map(c => {
+    const isSelected = (selectedWorkCategory === c.key);
+    const label = getWorkCategoryLabel(c.key);
+    return `
+      <button type="button" onclick="selectWorkCategory('${c.key}')" class="p-2.5 rounded-lg text-left text-xs font-bold flex items-center gap-2 transition-all ${isSelected ? 'bg-[#00433E] text-white shadow-sm ring-2 ring-[#E8A33D]' : 'bg-[#FAF2ED] text-[#1E1B18] border border-[#E2DAC8]'}">
+        <span class="material-symbols-outlined text-[18px] ${isSelected ? 'text-[#FEB64E]' : 'text-[#835400]'}">${c.icon}</span>
+        <span class="leading-tight">${label}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function selectWorkCategory(cat) {
+  selectedWorkCategory = cat;
+  const group = document.getElementById('work-category-chips-group');
+  if (group) group.innerHTML = renderWorkCategoryChips();
+}
 
 function renderWorkLogScreen() {
   const container = document.getElementById('screen-content');
@@ -3313,16 +3634,26 @@ function renderWorkLogScreen() {
       
       <!-- Header -->
       <div class="bg-[#FFFDF8] rounded-xl p-3.5 shadow-sm border border-[#E2DAC8]">
-        <div class="flex items-center gap-2 mb-1">
-          <span class="w-7 h-7 rounded-full bg-[#835400]/15 text-[#835400] flex items-center justify-center">
-            <span class="material-symbols-outlined text-[17px]">history_edu</span>
-          </span>
-          <div>
-            <h2 class="text-sm font-bold text-[#00433E]">${workTr.heading || 'Defender Activity Tracker'}</h2>
-            <span class="text-xs text-[#835400] font-semibold">${workTr.subheading || 'ସ୍ୱାଭିମାନ କାର୍ଯ୍ୟ ବିବରଣୀ'}</span>
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <div class="flex items-center gap-2">
+            <span class="w-7 h-7 rounded-full bg-[#835400]/15 text-[#835400] flex items-center justify-center">
+              <span class="material-symbols-outlined text-[17px]">history_edu</span>
+            </span>
+            <div>
+              <h2 class="text-sm font-bold text-[#00433E]">${workTr.heading || 'Defender Activity Tracker'}</h2>
+              <span class="text-xs text-[#835400] font-semibold">${workTr.subheading || 'ସ୍ୱାଭିମାନ କାର୍ଯ୍ୟ ବିବରଣୀ'}</span>
+            </div>
           </div>
+          <span class="text-[10.5px] font-mono font-bold text-[#00433E] bg-[#FAF2ED] px-2 py-0.5 rounded border border-[#E2DAC8]">
+            ${STATE.member.code || ''}
+          </span>
         </div>
         <p class="text-[11px] text-[#3F4947] leading-relaxed">${workTr.intro}</p>
+      </div>
+
+      <!-- Live Monthly Target Progress Card -->
+      <div id="worklog-monthly-targets-container">
+        ${renderMonthlyTargetsCardHTML(STATE.member.type, computeCurrentMonthProgress(STATE.myWorkLogs))}
       </div>
 
       <!-- Log New Action Form Card -->
@@ -3333,6 +3664,14 @@ function renderWorkLogScreen() {
         </div>
 
         <form id="work-log-form" onsubmit="event.preventDefault(); handleWorkLogSubmit();" class="space-y-3">
+          <!-- Activity Category (Target Metric) -->
+          <div>
+            <label class="block text-xs font-bold text-[#1E1B18] mb-1.5">${workTr.categoryLabel || 'Activity Category (Target Metric) *'}</label>
+            <div class="grid grid-cols-1 gap-1.5" id="work-category-chips-group">
+              ${renderWorkCategoryChips()}
+            </div>
+          </div>
+
           <!-- Domain Categories -->
           <div>
             <label class="block text-xs font-bold text-[#1E1B18] mb-1.5">${workTr.domainLabel || 'Action Domain *'}</label>
@@ -3341,17 +3680,22 @@ function renderWorkLogScreen() {
             </div>
           </div>
 
-          <!-- Date & Hours Grid -->
-          <div class="grid grid-cols-2 gap-2.5">
+          <!-- Date, Count & Hours Grid -->
+          <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block text-xs font-bold text-[#1E1B18] mb-1">${workTr.dateLabel || 'Action Date *'}</label>
-              <input id="work-date" required type="date" value="${new Date().toISOString().slice(0, 10)}" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-1 truncate">${workTr.dateLabel || 'Date *'}</label>
+              <input id="work-date" required type="date" value="${new Date().toISOString().slice(0, 10)}" class="w-full h-10 px-2 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
             </div>
             <div>
-              <label class="block text-xs font-bold text-[#1E1B18] mb-1">${workTr.hoursLabel || 'Hours Contributed *'}</label>
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-1 truncate">${workTr.countLabel || 'Count *'}</label>
+              <input id="work-count" required type="number" min="1" max="500" step="1" value="1" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs font-bold text-[#00433E] border border-[#E2DAC8]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-1 truncate">${workTr.hoursLabel || 'Hours *'}</label>
               <input id="work-hours" required type="number" min="0.5" max="24" step="0.5" value="2" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
             </div>
           </div>
+          <p class="text-[10px] text-[#3F4947] -mt-1">${workTr.countHelper || 'Number of members added, meetings held, or civic drives completed.'}</p>
 
           <!-- District & Constituency -->
           <div class="grid grid-cols-2 gap-2.5">
@@ -3442,39 +3786,58 @@ function renderWorkLogsList() {
     `;
   }
 
-  return STATE.myWorkLogs.map(log => `
-    <div class="bg-[#FFFDF8] p-3 rounded-xl shadow-sm border border-[#E2DAC8] text-xs space-y-1">
-      <div class="flex items-center justify-between text-[11px] font-bold">
-        <span class="text-[#00433E] flex items-center gap-1">
-          <span class="material-symbols-outlined text-[14px]">event</span>
-          ${log.date || ''}
-        </span>
-        <span class="text-[#835400] bg-[#FAF2ED] px-2 py-0.5 rounded-full border border-[#E2DAC8]">
-          ${log.hours || 0} hrs
-        </span>
+  return STATE.myWorkLogs.map(log => {
+    const cat = normalizeClientWorkCategory(log.category, log.activity);
+    const catLabel = getWorkCategoryLabel(cat);
+    const cnt = Math.max(1, parseInt(log.count, 10) || 1);
+    return `
+      <div class="bg-[#FFFDF8] p-3 rounded-xl shadow-sm border border-[#E2DAC8] text-xs space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] font-bold gap-2">
+          <span class="text-[#00433E] flex items-center gap-1">
+            <span class="material-symbols-outlined text-[14px]">event</span>
+            ${escapeHtml(log.date || '')}
+          </span>
+          <div class="flex items-center gap-1">
+            <span class="text-[#00433E] bg-[#ABEFE7]/50 px-2 py-0.5 rounded-full border border-[#0E5C56]/30 text-[10px]">
+              ${escapeHtml(catLabel)} ×${cnt}
+            </span>
+            <span class="text-[#835400] bg-[#FAF2ED] px-2 py-0.5 rounded-full border border-[#E2DAC8] text-[10px]">
+              ${log.hours || 0} hrs
+            </span>
+          </div>
+        </div>
+        <p class="font-bold text-[#1E1B18]">${escapeHtml(log.activity || '')}</p>
+        <div class="flex items-center justify-between text-[10.5px] text-[#3F4947] pt-1 border-t border-[#EEE7E1]">
+          <span>${escapeHtml(log.district || '')} ${log.constituency ? '• ' + escapeHtml(log.constituency) : ''}</span>
+          ${log.notes ? `<span class="italic text-[10px] text-[#835400]">"${escapeHtml(log.notes)}"</span>` : ''}
+        </div>
       </div>
-      <p class="font-bold text-[#1E1B18]">${log.activity || ''}</p>
-      <div class="flex items-center justify-between text-[10.5px] text-[#3F4947] pt-1 border-t border-[#EEE7E1]">
-        <span>${log.district || ''} ${log.constituency ? '• ' + log.constituency : ''}</span>
-        ${log.notes ? `<span class="italic text-[10px] text-[#835400]">"${log.notes}"</span>` : ''}
-      </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 async function fetchMyWorkLogs(showToastMsg = false) {
   if (!STATE.memberToken) return;
   const res = await apiCall('getMyWorkLogs', {}, STATE.memberToken);
   if (res && res.success) {
+    if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
     STATE.myWorkLogs = res.workLogs || [];
     const container = document.getElementById('work-history-list');
     if (container) container.innerHTML = renderWorkLogsList();
+    if (STATE.member) {
+      const progress = computeCurrentMonthProgress(STATE.myWorkLogs);
+      const wlTargets = document.getElementById('worklog-monthly-targets-container');
+      if (wlTargets) wlTargets.innerHTML = renderMonthlyTargetsCardHTML(STATE.member.type, progress);
+      const dashTargets = document.getElementById('dashboard-monthly-targets-container');
+      if (dashTargets) dashTargets.innerHTML = renderMonthlyTargetsCardHTML(STATE.member.type, progress);
+    }
     if (showToastMsg) showToast('Work logs refreshed.', 'info');
   }
 }
 
 async function handleWorkLogSubmit() {
   const date = document.getElementById('work-date')?.value;
+  const count = Math.max(1, parseInt(document.getElementById('work-count')?.value, 10) || 1);
   const hours = document.getElementById('work-hours')?.value;
   const district = document.getElementById('work-district')?.value.trim();
   const constituency = document.getElementById('work-constituency')?.value.trim();
@@ -3494,6 +3857,8 @@ async function handleWorkLogSubmit() {
   }
 
   const res = await apiCall('logWork', {
+    category: selectedWorkCategory,
+    count,
     activity: fullActivity,
     date,
     hours: Number(hours) || 2,
@@ -3504,13 +3869,17 @@ async function handleWorkLogSubmit() {
 
   if (btn) {
     btn.disabled = false;
-    btn.innerHTML = '<span class="material-symbols-outlined text-[17px]">send</span> Submit Work Log Entry';
+    btn.innerHTML = `<span class="material-symbols-outlined text-[17px]">send</span> <span>${t('workLog.submitBtn', 'Submit Work Log Entry')}</span>`;
   }
 
   if (res && res.success) {
     showToast(t('alerts.workLogSuccess', 'Work activity logged successfully.'), 'success');
-    document.getElementById('work-activity').value = '';
-    document.getElementById('work-notes').value = '';
+    const actEl = document.getElementById('work-activity');
+    if (actEl) actEl.value = '';
+    const notesEl = document.getElementById('work-notes');
+    if (notesEl) notesEl.value = '';
+    const cntEl = document.getElementById('work-count');
+    if (cntEl) cntEl.value = '1';
     fetchMyWorkLogs();
   } else {
     showToast(res && res.error ? res.error : 'Failed to log work.', 'error');
@@ -3655,6 +4024,11 @@ function renderAdminScreen() {
         </div>
       </div>
 
+      <!-- 115-Member ECI Registration Eligibility Tracker -->
+      <div id="admin-eci-tracker">
+        ${renderAdminEciTrackerHTML()}
+      </div>
+
       <!-- Approvals Queue Section (adminListApplications) -->
       <div class="bg-[#FFFDF8] rounded-xl p-4 shadow-sm border border-[#E2DAC8] space-y-3">
         <div class="flex items-center justify-between">
@@ -3675,17 +4049,23 @@ function renderAdminScreen() {
 
         <!-- Filter Chips -->
         <div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
-          <button onclick="setAdminFilter('all')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all ${currentAdminFilter === 'all' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="all">All</button>
-          <button onclick="setAdminFilter('Pending')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all ${currentAdminFilter === 'Pending' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Pending">Pending</button>
-          <button onclick="setAdminFilter('Under Verification')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all ${currentAdminFilter === 'Under Verification' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Under Verification">In Verification</button>
-          <button onclick="setAdminFilter('Approved')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all ${currentAdminFilter === 'Approved' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Approved">Approved</button>
-          <button onclick="setAdminFilter('Rejected')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all ${currentAdminFilter === 'Rejected' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Rejected">Rejected</button>
+          <button onclick="setAdminFilter('all')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap ${currentAdminFilter === 'all' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="all">All</button>
+          <button onclick="setAdminFilter('eci_eligible')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap ${currentAdminFilter === 'eci_eligible' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="eci_eligible">${admTr.filterEciEligible || 'ECI Eligible'}</button>
+          <button onclick="setAdminFilter('Pending')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap ${currentAdminFilter === 'Pending' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Pending">Pending</button>
+          <button onclick="setAdminFilter('Under Verification')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap ${currentAdminFilter === 'Under Verification' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Under Verification">In Verification</button>
+          <button onclick="setAdminFilter('Approved')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap ${currentAdminFilter === 'Approved' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Approved">Approved</button>
+          <button onclick="setAdminFilter('Rejected')" class="admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap ${currentAdminFilter === 'Rejected' ? 'bg-[#00433E] text-white shadow-sm' : 'bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]'}" data-f="Rejected">Rejected</button>
         </div>
 
         <!-- Applications Cards List -->
         <div id="admin-queue-list" class="space-y-2 pt-1 max-h-[380px] overflow-y-auto pr-1">
           ${renderAdminQueueList()}
         </div>
+      </div>
+
+      <!-- Role Monthly Targets Configuration Card -->
+      <div id="admin-role-targets-config">
+        ${renderRoleTargetsConfigCard()}
       </div>
 
       <!-- District Breakdown Section (adminOrgSummary) -->
@@ -3872,6 +4252,7 @@ async function fetchAdminSummary() {
   if (!STATE.adminToken) return;
   const res = await apiCall('adminOrgSummary', {}, STATE.adminToken);
   if (res && res.success) {
+    if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
     STATE.adminSummary = res;
     const totals = res.totals || {};
     const tEl = document.getElementById('kpi-total');
@@ -3880,6 +4261,12 @@ async function fetchAdminSummary() {
     if (tEl) tEl.textContent = totals.total || 0;
     if (aEl) aEl.textContent = totals.approved || 0;
     if (pEl) pEl.textContent = totals.pending || 0;
+
+    const eciEl = document.getElementById('admin-eci-tracker');
+    if (eciEl) eciEl.innerHTML = renderAdminEciTrackerHTML();
+
+    const targetsCfgEl = document.getElementById('admin-role-targets-config');
+    if (targetsCfgEl) targetsCfgEl.innerHTML = renderRoleTargetsConfigCard();
 
     const acc = document.getElementById('admin-district-accordion');
     if (acc) acc.innerHTML = renderDistrictAccordion();
@@ -3890,32 +4277,115 @@ async function fetchAdminApplications(showToastMsg = false) {
   if (!STATE.adminToken) return;
   const res = await apiCall('adminListApplications', {}, STATE.adminToken);
   if (res && res.success) {
+    if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
     STATE.adminApplications = res.applications || [];
+    const eciEl = document.getElementById('admin-eci-tracker');
+    if (eciEl) eciEl.innerHTML = renderAdminEciTrackerHTML();
     filterAdminQueue();
     if (showToastMsg) showToast('Approvals queue refreshed (' + STATE.adminApplications.length + ' records).', 'info');
   }
+}
+
+function getMemberPartyStatus(app) {
+  const rawMember = (app && (app.politicalPartyMember || app.details?.politicalPartyMember)) || '';
+  const rawName = (app && (app.politicalPartyName || app.details?.politicalPartyName)) || '';
+  return {
+    partyMember: String(rawMember).trim(),
+    partyName: String(rawName).trim()
+  };
+}
+
+function renderAdminEciTrackerHTML() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
+  const apps = Array.isArray(STATE.adminApplications) ? STATE.adminApplications : [];
+  const totals = (STATE.adminSummary && STATE.adminSummary.totals) || {};
+
+  let eciApprovedCount = 0;
+  let eciTotalDeclaredNo = 0;
+  if (apps.length > 0) {
+    apps.forEach(app => {
+      const p = getMemberPartyStatus(app);
+      if (p.partyMember === 'No') {
+        eciTotalDeclaredNo++;
+        if (app.status === 'Approved') {
+          eciApprovedCount++;
+        }
+      }
+    });
+  } else {
+    eciApprovedCount = Number(totals.eciEligibleApproved) || 0;
+    eciTotalDeclaredNo = Number(totals.eciEligibleTotal) || 0;
+  }
+
+  const targetCount = 115;
+  const pct = Math.min(100, Math.round((eciApprovedCount / targetCount) * 100));
+  const pendingEci = Math.max(0, eciTotalDeclaredNo - eciApprovedCount);
+  const reachedGoal = eciApprovedCount >= targetCount;
+
+  return `
+    <div class="bg-[#FFFDF8] rounded-xl p-4 shadow-sm border border-[#E8A33D]/60 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="material-symbols-outlined text-[#0E5C56] text-[19px]">how_to_vote</span>
+          <h3 class="text-xs font-bold text-[#00433E] uppercase tracking-wide truncate">
+            ${admTr.eciTrackerTitle || 'ECI Registration Eligibility Tracker'}
+          </h3>
+        </div>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${reachedGoal ? 'bg-[#ABEFE7] text-[#00201D]' : 'bg-[#FFDDB5] text-[#714800]'} flex-shrink-0">
+          ${pct}%
+        </span>
+      </div>
+
+      <div class="flex items-baseline justify-between gap-2">
+        <p class="text-xs font-bold text-[#1E1B18]">
+          ${admTr.eciEligibleCountLabel || 'ECI-Eligible Founding Members (No Other Party)'}:
+          <span class="text-base font-extrabold text-[#00433E] ml-1">${eciApprovedCount} / ${targetCount}</span>
+        </p>
+      </div>
+
+      <div class="w-full h-2.5 rounded-full bg-[#EEE7E1] overflow-hidden">
+        <div class="h-full rounded-full transition-all duration-300 ${reachedGoal ? 'bg-[#0E5C56]' : 'bg-[#00433E]'}" style="width: ${pct}%;"></div>
+      </div>
+
+      <div class="flex items-center justify-between text-[10.5px] text-[#3F4947]">
+        <span>${STATE.lang === 'or' ? 'ଅନୁମୋଦିତ ECI-ଯୋଗ୍ୟ' : 'Approved ECI-Eligible'}: <strong class="text-[#0E5C56]">${eciApprovedCount}</strong></span>
+        <span>${STATE.lang === 'or' ? 'ମୋଟ ଅଣ-ଦଳୀୟ ଆବେଦନ' : 'All No-Party Applicants'}: <strong class="text-[#835400]">${eciTotalDeclaredNo}</strong> (${pendingEci} ${STATE.lang === 'or' ? 'ଅଣ-ଅନୁମୋଦିତ' : 'not yet approved'})</span>
+      </div>
+    </div>
+  `;
 }
 
 function setAdminFilter(f) {
   currentAdminFilter = f;
   document.querySelectorAll('.admin-filter-btn').forEach(btn => {
     if (btn.getAttribute('data-f') === f) {
-      btn.className = 'admin-filter-btn px-3 py-1 rounded-full font-bold transition-all bg-[#00433E] text-white shadow-sm';
+      btn.className = 'admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap bg-[#00433E] text-white shadow-sm';
     } else {
-      btn.className = 'admin-filter-btn px-3 py-1 rounded-full font-bold transition-all bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]';
+      btn.className = 'admin-filter-btn px-3 py-1 rounded-full font-bold transition-all whitespace-nowrap bg-[#FAF2ED] text-[#3F4947] border border-[#E2DAC8]';
     }
   });
   filterAdminQueue();
 }
 
 function renderAdminQueueList() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
   const query = document.getElementById('admin-search-input')?.value.toLowerCase().trim() || '';
   const apps = Array.isArray(STATE.adminApplications) ? STATE.adminApplications : [];
   const filtered = apps.filter(app => {
-    const matchFilter = (currentAdminFilter === 'all' || app.status === currentAdminFilter);
+    const pStatus = getMemberPartyStatus(app);
+    let matchFilter = false;
+    if (currentAdminFilter === 'all') {
+      matchFilter = true;
+    } else if (currentAdminFilter === 'eci_eligible') {
+      matchFilter = (pStatus.partyMember === 'No');
+    } else {
+      matchFilter = (app.status === currentAdminFilter);
+    }
     if (!matchFilter) return false;
     if (!query) return true;
-    const haystack = ((app.code || '') + ' ' + (app.name || '') + ' ' + (app.phone || '') + ' ' + (app.district || '') + ' ' + (app.type || '')).toLowerCase();
+    const haystack = ((app.code || '') + ' ' + (app.name || '') + ' ' + (app.phone || '') + ' ' + (app.district || '') + ' ' + (app.type || '') + ' ' + (pStatus.partyName || '')).toLowerCase();
     return haystack.includes(query);
   });
 
@@ -3933,18 +4403,37 @@ function renderAdminQueueList() {
     else if (app.status === 'Under Verification') statusColor = 'bg-[#FFF8F4] text-[#835400] border-[#E8A33D]';
     const hasRoleChange = Boolean(app.details?.requestedRole);
 
+    const pStatus = getMemberPartyStatus(app);
+    let eciBadge = '';
+    if (pStatus.partyMember === 'No') {
+      eciBadge = `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#ABEFE7]/70 text-[#00201D] border border-[#0E5C56]/40">${admTr.eciEligibleBadge || 'ECI Eligible — No Party'}</span>`;
+    } else if (pStatus.partyMember === 'Yes') {
+      eciBadge = `<span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#FFDAD6] text-[#93000A] border border-[#BA1A1A]/30">${admTr.partyBadgePrefix || 'Party:'} ${escapeHtml(pStatus.partyName || 'Yes')}</span>`;
+    } else {
+      eciBadge = `<span class="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-[#EEE7E1] text-[#3F4947] border border-[#E2DAC8]">${admTr.eciNotSpecified || 'Party Status: Not Declared'}</span>`;
+    }
+
+    const targets = getRoleTargetsForRole(app.type);
+    const mp = app.monthlyProgress || { membersAdded: 0, socialWork: 0, meetings: 0 };
+
     return `
       <div onclick="openApplicantDossier('${app.code}')" class="bg-[#FAF2ED] p-3 rounded-xl border border-[#E2DAC8] hover:border-[#00433E] active:scale-[0.99] transition-all space-y-1.5 cursor-pointer shadow-xs">
-        <div class="flex items-center justify-between text-xs">
-          <div class="flex items-center gap-1.5 min-w-0">
-            <span class="font-bold text-[#1E1B18] truncate">${app.name}</span>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${statusColor}">${app.status}</span>
+        <div class="flex items-center justify-between text-xs gap-1.5">
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span class="font-bold text-[#1E1B18] truncate">${escapeHtml(app.name)}</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${statusColor}">${escapeHtml(app.status)}</span>
             ${hasRoleChange ? `<span class="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-[#FFDDB5] text-[#714800] border border-[#FEB64E]">Role Change</span>` : ''}
           </div>
-          <span class="font-mono text-[10.5px] text-[#0E5C56] font-bold flex-shrink-0">${app.code}</span>
+          <span class="font-mono text-[10.5px] text-[#0E5C56] font-bold flex-shrink-0">${escapeHtml(app.code)}</span>
+        </div>
+        <div class="flex items-center justify-between gap-1.5 flex-wrap">
+          ${eciBadge}
+          <span class="text-[10px] font-mono text-[#3F4947]">
+            M ${mp.membersAdded || 0}/${targets.membersAdded} • SW ${mp.socialWork || 0}/${targets.socialWork} • Mtg ${mp.meetings || 0}/${targets.meetings}
+          </span>
         </div>
         <div class="flex items-center justify-between text-[11px] text-[#3F4947]">
-          <span>${app.district} • ${app.type}</span>
+          <span>${escapeHtml(app.district)} • ${escapeHtml(app.type)}</span>
           <span class="text-[#00433E] font-semibold flex items-center gap-0.5">
             View <span class="material-symbols-outlined text-[14px]">chevron_right</span>
           </span>
@@ -3978,17 +4467,25 @@ async function openApplicantDossier(code) {
 
   const app = res.application;
   const workLogs = res.workLogs || [];
+  if (res.roleTargets) syncRoleTargetsFromResponse(res.roleTargets);
+  const monthlyProgress = res.monthlyProgress || app.monthlyProgress || computeCurrentMonthProgress(workLogs);
+  const pStatus = getMemberPartyStatus(app);
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
+  const rolesTr = tr.roles || {};
   STATE.selectedApplicant = app;
+
+  const isLegacyRole = (app.type === 'OSD-VOL' || app.type === 'OSD-AM');
 
   content.innerHTML = `
     <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2.5 mb-3">
       <div class="flex items-center gap-2">
         <div class="w-8 h-8 rounded-lg bg-[#00433E] text-white flex items-center justify-center font-bold text-xs">
-          ${(app.name || 'A').charAt(0)}
+          ${escapeHtml((app.name || 'A').charAt(0))}
         </div>
         <div>
-          <h3 class="text-sm font-bold text-[#1E1B18]">${app.name}</h3>
-          <span class="text-xs font-mono text-[#0E5C56] font-bold">${app.code}</span>
+          <h3 class="text-sm font-bold text-[#1E1B18]">${escapeHtml(app.name)}</h3>
+          <span class="text-xs font-mono text-[#0E5C56] font-bold">${escapeHtml(app.code)}</span>
         </div>
       </div>
       <button onclick="closeApplicantDossier()" class="w-7 h-7 rounded-full bg-[#EEE7E1] flex items-center justify-center text-[#3F4947]">
@@ -3998,35 +4495,52 @@ async function openApplicantDossier(code) {
 
     <!-- Application Details Grid -->
     <div class="space-y-2 text-xs">
+      <!-- ECI & Political Party Eligibility Banner -->
+      <div class="p-2.5 rounded-lg border ${pStatus.partyMember === 'No' ? 'bg-[#ABEFE7]/35 border-[#0E5C56]/40 text-[#00201D]' : (pStatus.partyMember === 'Yes' ? 'bg-[#FFDAD6]/50 border-[#BA1A1A]/30 text-[#93000A]' : 'bg-[#FAF2ED] border-[#E2DAC8] text-[#3F4947]')} flex items-center justify-between gap-2">
+        <span class="text-[11px] font-bold">
+          ${pStatus.partyMember === 'No'
+            ? (admTr.eciEligibleBadge || 'ECI Eligible — No Party')
+            : (pStatus.partyMember === 'Yes'
+              ? `${admTr.partyBadgePrefix || 'Party:'} ${escapeHtml(pStatus.partyName || 'Yes')}`
+              : (admTr.eciNotSpecified || 'Party Status: Not Declared'))}
+        </span>
+        <span class="material-symbols-outlined text-[16px]">
+          ${pStatus.partyMember === 'No' ? 'verified' : 'info'}
+        </span>
+      </div>
+
       <div class="grid grid-cols-2 gap-2 bg-[#FAF2ED] p-2.5 rounded-lg border border-[#E2DAC8]">
         <div>
           <span class="text-[10px] text-[#3F4947] block">Phone Number</span>
-          <span class="font-bold text-[#1E1B18]">+${app.phone}</span>
+          <span class="font-bold text-[#1E1B18]">+${escapeHtml(app.phone)}</span>
         </div>
         <div>
           <span class="text-[10px] text-[#3F4947] block">Email</span>
-          <span class="font-bold text-[#1E1B18] truncate">${app.email || 'N/A'}</span>
+          <span class="font-bold text-[#1E1B18] truncate">${escapeHtml(app.email || 'N/A')}</span>
         </div>
         <div>
           <span class="text-[10px] text-[#3F4947] block">District & AC</span>
-          <span class="font-bold text-[#1E1B18]">${app.district} • ${app.constituency}</span>
+          <span class="font-bold text-[#1E1B18]">${escapeHtml(app.district)} • ${escapeHtml(app.constituency)}</span>
         </div>
         <div>
           <span class="text-[10px] text-[#3F4947] block">Block & Ward</span>
-          <span class="font-bold text-[#1E1B18]">${app.block} / ${app.panchayat}</span>
+          <span class="font-bold text-[#1E1B18]">${escapeHtml(app.block)} / ${escapeHtml(app.panchayat)}</span>
         </div>
       </div>
 
       <div class="bg-[#FAF2ED] p-2.5 rounded-lg border border-[#E2DAC8] space-y-1">
         <div>
           <span class="text-[10px] text-[#3F4947] block">Occupation & Skills</span>
-          <span class="font-bold text-[#1E1B18]">${app.details?.occupation || '-'} • ${app.details?.skills || '-'}</span>
+          <span class="font-bold text-[#1E1B18]">${escapeHtml(app.details?.occupation || '-')} • ${escapeHtml(app.details?.skills || '-')}</span>
         </div>
         <div>
           <span class="text-[10px] text-[#3F4947] block">Reason for Joining</span>
-          <p class="text-[11px] text-[#1E1B18] italic leading-snug">"${app.details?.reason || '-'}"</p>
+          <p class="text-[11px] text-[#1E1B18] italic leading-snug">"${escapeHtml(app.details?.reason || '-')}"</p>
         </div>
       </div>
+
+      <!-- Member Monthly Target Progress -->
+      ${renderMonthlyTargetsCardHTML(app.type, monthlyProgress, true)}
 
       <!-- Action 1: Update Status (adminUpdateStatus) -->
       <div class="bg-[#FFFDF8] p-3 rounded-lg border border-[#0E5C56]/40 space-y-2">
@@ -4039,7 +4553,7 @@ async function openApplicantDossier(code) {
           <option value="Rejected" ${app.status === 'Rejected' ? 'selected' : ''}>Rejected</option>
           <option value="Inactive" ${app.status === 'Inactive' ? 'selected' : ''}>Inactive</option>
         </select>
-        <input id="modal-admin-notes" type="text" placeholder="Add administrative notes..." value="${app.adminNotes || ''}" class="w-full h-8 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+        <input id="modal-admin-notes" type="text" placeholder="Add administrative notes..." value="${escapeHtml(app.adminNotes || '')}" class="w-full h-8 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
         <button onclick="handleDossierStatusUpdate('${app.code}')" class="w-full py-2 bg-[#00433E] text-white rounded-lg font-bold text-xs shadow active:scale-95 transition-all">
           Save Status Update
         </button>
@@ -4052,26 +4566,30 @@ async function openApplicantDossier(code) {
             <span class="material-symbols-outlined text-[16px]">pending_actions</span>
             <span>Applicant Requested Role Change:</span>
           </div>
-          <p class="text-[#1E1B18]">Requested Target: <strong class="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E2DAC8]">${app.details.requestedRole}</strong></p>
-          ${app.details?.roleChangeReason ? `<p class="text-[#3F4947] italic">"${app.details.roleChangeReason}"</p>` : ''}
+          <p class="text-[#1E1B18]">Requested Target: <strong class="font-mono bg-white px-1.5 py-0.5 rounded border border-[#E2DAC8]">${escapeHtml(app.details.requestedRole)}</strong></p>
+          ${app.details?.roleChangeReason ? `<p class="text-[#3F4947] italic">"${escapeHtml(app.details.roleChangeReason)}"</p>` : ''}
           <p class="text-[10px] text-[#835400] font-semibold">Select this role below and click "Reassign Role & Approve" to grant approval.</p>
         </div>
       ` : ''}
 
-      <!-- Action 2: Change Category / Role (adminChangeCategory, includes OSD-AC) -->
+      <!-- Action 2: Change Category / Role (adminChangeCategory, includes OSD-FC & OSD-AC) -->
       <div class="bg-[#FFFDF8] p-3 rounded-lg border border-[#835400]/40 space-y-2">
         <label class="block font-bold text-xs text-[#835400]">Reassign / Promote Role</label>
         <select id="modal-role-select" class="w-full h-9 px-2 rounded-lg bg-[#FAF2ED] text-xs font-bold text-[#1E1B18] border border-[#E2DAC8]">
-          <option value="OSD-VOL" ${app.type === 'OSD-VOL' ? 'selected' : ''}>Volunteer (OSD-VOL)</option>
-          <option value="OSD-PM" ${app.type === 'OSD-PM' ? 'selected' : ''}>Primary Member (OSD-PM)</option>
-          <option value="OSD-AM" ${app.type === 'OSD-AM' ? 'selected' : ''}>Active Member (OSD-AM)</option>
-          <option value="OSD-COORD" ${app.type === 'OSD-COORD' ? 'selected' : ''}>Local Coordinator (OSD-COORD)</option>
-          <option value="OSD-LDR" ${app.type === 'OSD-LDR' ? 'selected' : ''}>Leadership Aspirant (OSD-LDR)</option>
-          <option value="OSD-SUP" ${app.type === 'OSD-SUP' ? 'selected' : ''}>Supporter (OSD-SUP)</option>
-          <option value="OSD-FC" ${app.type === 'OSD-FC' ? 'selected' : ''}>Founding Circle (OSD-FC)</option>
-          <option value="OSD-PE" ${app.type === 'OSD-PE' ? 'selected' : ''}>Professional Expert (OSD-PE)</option>
+          <option value="OSD-PM" ${app.type === 'OSD-PM' ? 'selected' : ''}>${rolesTr['OSD-PM']?.title || 'Primary Member'} (OSD-PM)</option>
+          <option value="OSD-COORD" ${app.type === 'OSD-COORD' ? 'selected' : ''}>${rolesTr['OSD-COORD']?.title || 'Field Coordinator'} (OSD-COORD)</option>
+          <option value="OSD-LDR" ${app.type === 'OSD-LDR' ? 'selected' : ''}>${rolesTr['OSD-LDR']?.title || 'Leadership / Committee'} (OSD-LDR)</option>
+          <option value="OSD-SUP" ${app.type === 'OSD-SUP' ? 'selected' : ''}>${rolesTr['OSD-SUP']?.title || 'Supporter'} (OSD-SUP)</option>
+          <option value="OSD-PE" ${app.type === 'OSD-PE' ? 'selected' : ''}>${rolesTr['OSD-PE']?.title || 'Professional Expert'} (OSD-PE)</option>
+          <option value="OSD-FC" ${app.type === 'OSD-FC' ? 'selected' : ''}>Founding Circle (OSD-FC - Invitation / Admin)</option>
           ${STATE.admin.role === 'super_admin' ? `
             <option value="OSD-AC" ${app.type === 'OSD-AC' ? 'selected' : ''}>★ Advisory Council (OSD-AC - Super Admin Only)</option>
+          ` : ''}
+          ${isLegacyRole ? `
+            <optgroup label="Legacy Roles">
+              <option value="OSD-VOL" ${app.type === 'OSD-VOL' ? 'selected' : ''}>Legacy Volunteer (OSD-VOL)</option>
+              <option value="OSD-AM" ${app.type === 'OSD-AM' ? 'selected' : ''}>Legacy Active Member (OSD-AM)</option>
+            </optgroup>
           ` : ''}
         </select>
         <button onclick="handleDossierCategoryChange('${app.code}')" class="w-full py-2 bg-[#835400] text-white rounded-lg font-bold text-xs shadow active:scale-95 transition-all">
@@ -4085,7 +4603,7 @@ async function openApplicantDossier(code) {
         <div class="space-y-1.5 max-h-36 overflow-y-auto">
           ${workLogs.length > 0 ? workLogs.map(w => `
             <div class="bg-[#FAF2ED] p-2 rounded text-[11px] border border-[#E2DAC8]">
-              <span class="font-bold text-[#00433E]">${w.date} (${w.hours}h)</span>: ${w.activity}
+              <span class="font-bold text-[#00433E]">${escapeHtml(w.date)} (${w.hours}h • ${escapeHtml(getWorkCategoryLabel(w.category))} ×${w.count || 1})</span>: ${escapeHtml(w.activity)}
             </div>
           `).join('') : '<span class="text-[10.5px] text-[#3F4947] italic">No work activities recorded yet.</span>'}
         </div>
@@ -4289,6 +4807,126 @@ async function loadAuditLogs() {
   }
 }
 
+function renderRoleTargetsConfigCard() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
+  const rolesTr = tr.roles || {};
+  const isSuperAdmin = (STATE.admin && STATE.admin.role === 'super_admin');
+  const editableRoles = ['OSD-PM', 'OSD-COORD', 'OSD-LDR', 'OSD-SUP', 'OSD-PE'];
+
+  return `
+    <div class="bg-[#FFFDF8] rounded-xl p-4 shadow-sm border border-[#E2DAC8] space-y-3">
+      <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2">
+        <div>
+          <h3 class="text-xs font-bold text-[#1E1B18] uppercase tracking-wide flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[#00433E] text-[18px]">tune</span>
+            <span>${admTr.targetsConfigHeading || 'Role Monthly Targets Configuration'}</span>
+          </h3>
+          <p class="text-[10.5px] text-[#3F4947] mt-0.5">
+            ${admTr.targetsConfigSub || 'Customize monthly goals (Members Added, Social Work, Meetings) per role.'}
+          </p>
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        ${editableRoles.map(roleCode => {
+          const tObj = getRoleTargetsForRole(roleCode);
+          const roleName = (rolesTr[roleCode] && rolesTr[roleCode].title) || roleCode;
+          return `
+            <div class="bg-[#FAF2ED] p-2.5 rounded-lg border border-[#E2DAC8] space-y-1.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-[#1E1B18]">${roleName}</span>
+                <span class="font-mono text-[10px] text-[#00433E] font-bold">${roleCode}</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[9.5px] text-[#3F4947] font-semibold mb-0.5">${STATE.lang === 'or' ? 'ସଦସ୍ୟ' : 'Members'}</label>
+                  <input id="cfg-target-${roleCode}-members" type="number" min="0" value="${tObj.membersAdded}" ${isSuperAdmin ? '' : 'disabled'} class="w-full h-8 px-2 rounded bg-white text-xs font-bold text-[#00433E] border border-[#E2DAC8]">
+                </div>
+                <div>
+                  <label class="block text-[9.5px] text-[#3F4947] font-semibold mb-0.5">${STATE.lang === 'or' ? 'ସାମାଜିକ କାର୍ଯ୍ୟ' : 'Social Work'}</label>
+                  <input id="cfg-target-${roleCode}-social" type="number" min="0" value="${tObj.socialWork}" ${isSuperAdmin ? '' : 'disabled'} class="w-full h-8 px-2 rounded bg-white text-xs font-bold text-[#00433E] border border-[#E2DAC8]">
+                </div>
+                <div>
+                  <label class="block text-[9.5px] text-[#3F4947] font-semibold mb-0.5">${STATE.lang === 'or' ? 'ବୈଠକ' : 'Meetings'}</label>
+                  <input id="cfg-target-${roleCode}-meetings" type="number" min="0" value="${tObj.meetings}" ${isSuperAdmin ? '' : 'disabled'} class="w-full h-8 px-2 rounded bg-white text-xs font-bold text-[#00433E] border border-[#E2DAC8]">
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      ${isSuperAdmin ? `
+        <div class="flex gap-2 pt-1">
+          <button id="save-role-targets-btn" type="button" onclick="handleSaveRoleTargets()" class="flex-1 py-2.5 px-3 bg-[#00433E] hover:bg-[#0E5C56] text-white rounded-lg font-bold text-xs shadow flex items-center justify-center gap-1.5 active:scale-95 transition-all">
+            <span class="material-symbols-outlined text-[16px]">save</span>
+            <span>${admTr.targetsSaveBtn || 'Save Role Targets'}</span>
+          </button>
+          <button type="button" onclick="handleResetRoleTargets()" class="px-3 py-2.5 bg-[#EEE7E1] hover:bg-[#E2DAC8] text-[#1E1B18] rounded-lg font-bold text-xs active:scale-95 transition-all">
+            ${admTr.targetsResetBtn || 'Reset Defaults'}
+          </button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+async function handleSaveRoleTargets() {
+  const editableRoles = ['OSD-PM', 'OSD-COORD', 'OSD-LDR', 'OSD-SUP', 'OSD-PE'];
+  const updated = {};
+  Object.keys(STATE.roleTargets || DEFAULT_ROLE_TARGETS).forEach(k => {
+    updated[k] = { ...(STATE.roleTargets[k] || DEFAULT_ROLE_TARGETS[k]) };
+  });
+
+  editableRoles.forEach(roleCode => {
+    const mEl = document.getElementById(`cfg-target-${roleCode}-members`);
+    const sEl = document.getElementById(`cfg-target-${roleCode}-social`);
+    const mtEl = document.getElementById(`cfg-target-${roleCode}-meetings`);
+    updated[roleCode] = {
+      membersAdded: Math.max(0, parseInt(mEl?.value, 10) || 0),
+      socialWork:   Math.max(0, parseInt(sEl?.value, 10) || 0),
+      meetings:     Math.max(0, parseInt(mtEl?.value, 10) || 0)
+    };
+  });
+
+  const btn = document.getElementById('save-role-targets-btn');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">sync</span> Saving...';
+  }
+
+  const res = await apiCall('adminUpdateRoleTargets', { roleTargets: updated }, STATE.adminToken);
+
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
+  }
+
+  if (res && res.success) {
+    syncRoleTargetsFromResponse(res.roleTargets || updated);
+    showToast(t('alerts.targetsSavedSuccess', 'Monthly role targets saved to Google Sheets!'), 'success');
+    filterAdminQueue();
+  } else {
+    showToast((res && res.error) ? res.error : t('alerts.targetsSaveFailed', 'Failed to save monthly role targets.'), 'error');
+  }
+}
+
+function handleResetRoleTargets() {
+  const editableRoles = ['OSD-PM', 'OSD-COORD', 'OSD-LDR', 'OSD-SUP', 'OSD-PE'];
+  editableRoles.forEach(roleCode => {
+    const d = DEFAULT_ROLE_TARGETS[roleCode];
+    const mEl = document.getElementById(`cfg-target-${roleCode}-members`);
+    const sEl = document.getElementById(`cfg-target-${roleCode}-social`);
+    const mtEl = document.getElementById(`cfg-target-${roleCode}-meetings`);
+    if (mEl) mEl.value = d.membersAdded;
+    if (sEl) sEl.value = d.socialWork;
+    if (mtEl) mtEl.value = d.meetings;
+  });
+  handleSaveRoleTargets();
+}
+
 // ----------------------------------------------------------------------------
 // Startup & Public Data Fetch (getPublicNews)
 // ----------------------------------------------------------------------------
@@ -4296,6 +4934,9 @@ async function fetchPublicData() {
   const res = await apiCall('getPublicNews');
   if (res && res.success) {
     STATE.publicNews = res.news || [];
+    if (res.roleTargets) {
+      syncRoleTargetsFromResponse(res.roleTargets);
+    }
     if (res.stats) {
       STATE.publicStats = res.stats;
     }

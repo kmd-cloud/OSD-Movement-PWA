@@ -1,0 +1,1894 @@
+/**
+ * ============================================================================
+ * OSD MOVEMENT (Odisha Swabhiman Defender) - Official Google Apps Script Backend
+ * ============================================================================
+ * Architecture : Google Apps Script Web App API + Private Google Sheet Database
+ * Version      : 2.2 (5 Open Roles + Party Eligibility ECI Tracker + Monthly Targets)
+ *
+ * SETUP INSTRUCTIONS FOR NEW INSTALLATIONS:
+ * 1. Create a brand-new Google Sheet (keep it PRIVATE - "Restricted / Only You").
+ * 2. Open menu: Extensions -> Apps Script.
+ * 3. Delete any default code in Code.gs and paste this ENTIRE file.
+ * 4. Click Save (floppy disk icon).
+ * 5. Run these 3 functions ONCE from the toolbar dropdown (approve permissions):
+ *    - Step A: setupSheets             (creates/updates all 9 tabs + headers + counters)
+ *    - Step B: createInitialAdmin      (creates your first super_admin login)
+ *    - Step C: setupDailyBackupTrigger (schedules automatic daily Drive backups)
+ * 6. Deploy as a Web App:
+ *    - Click Deploy -> New deployment -> Select type: Web app
+ *    - Execute as: Me (your Google account)
+ *    - Who has access: Anyone
+ *    - Click Deploy and copy the Web App URL (ends with /exec).
+ * 7. Paste that Web App URL into your OSD Connect frontend config.js file.
+ *
+ * UPGRADE / RE-DEPLOYMENT INSTRUCTIONS FOR EXISTING INSTALLATIONS (v2.2):
+ * 1. Replace your Apps Script Code.gs contents with this updated file and click Save.
+ * 2. Select `setupSheets` from the top toolbar dropdown and click Run ONCE.
+ *    -> This safely appends any missing columns without touching existing rows:
+ *       - People tab   : Col P = `politicalPartyMember`, Col Q = `politicalPartyName`
+ *       - WorkLogs tab : Col K = `category`, Col L = `count`
+ *       - Settings tab : Seeds `roleTargetsJSON` if not already present
+ * 3. Re-deploy so live users get the updated backend:
+ *    -> Click Deploy -> Manage deployments -> Click Edit (pencil icon)
+ *    -> Set Version to "New version" -> Click Deploy.
+ * ============================================================================
+ */
+
+// ----------------------------------------------------------------------------
+// CONFIGURATION (Customize your initial admin password before running Step B)
+// ----------------------------------------------------------------------------
+var INITIAL_ADMIN_USERNAME = 'admin';
+var INITIAL_ADMIN_PASSWORD = 'osd@2026'; // Change this before running createInitialAdmin()!
+var BACKUP_FOLDER_NAME     = 'OSD_Movement_Backups';
+var MAX_BACKUPS_TO_KEEP    = 30;
+var SESSION_DURATION_DAYS  = 7;
+
+// All 9 Sheet Tab Names
+var TABS = {
+  PEOPLE:      'People',
+  ACCOUNTS:    'Accounts',
+  SESSIONS:    'Sessions',
+  WORK_LOGS:   'WorkLogs',
+  COUNTERS:    'Counters',
+  ADMIN_USERS: 'AdminUsers',
+  NEWS:        'News',
+  SETTINGS:    'Settings',
+  AUDIT_LOG:   'AuditLog'
+};
+
+// Open Self-Apply Roles (5 Streamlined Public Roles)
+var OPEN_SELF_APPLY_ROLES = [
+  'OSD-PM',    // Primary Member
+  'OSD-COORD', // Field Coordinator
+  'OSD-LDR',   // Leadership / Committee
+  'OSD-SUP',   // Supporter
+  'OSD-PE'     // Professional Expert
+];
+
+// Invitation / Admin-Assigned Roles
+var INVITATION_ONLY_ROLES = [
+  'OSD-FC',    // Founding Circle (Invitation / Admin-Assigned)
+  'OSD-AC'     // Advisory Council (Super Admin appointment only)
+];
+
+// Legacy Roles preserved for 100% backward compatibility with existing Sheet rows
+var LEGACY_ROLES = [
+  'OSD-VOL',   // Legacy Volunteer (merged into OSD-COORD)
+  'OSD-AM'     // Legacy Active Member
+];
+
+var VALID_PUBLIC_ROLES = OPEN_SELF_APPLY_ROLES;
+
+var ALL_ROLES = OPEN_SELF_APPLY_ROLES
+  .concat(INVITATION_ONLY_ROLES)
+  .concat(LEGACY_ROLES);
+
+// Default Role-Based Monthly Targets (Members Added, Social Work, Meetings Conducted)
+var DEFAULT_ROLE_TARGETS = {
+  'OSD-PM':    { membersAdded: 2,  socialWork: 1, meetings: 1 },
+  'OSD-COORD': { membersAdded: 15, socialWork: 4, meetings: 4 },
+  'OSD-LDR':   { membersAdded: 40, socialWork: 6, meetings: 6 },
+  'OSD-SUP':   { membersAdded: 5,  socialWork: 2, meetings: 1 },
+  'OSD-PE':    { membersAdded: 3,  socialWork: 2, meetings: 2 },
+  'OSD-VOL':   { membersAdded: 15, socialWork: 4, meetings: 4 },
+  'OSD-AM':    { membersAdded: 5,  socialWork: 2, meetings: 2 },
+  'OSD-FC':    { membersAdded: 25, socialWork: 4, meetings: 4 },
+  'OSD-AC':    { membersAdded: 5,  socialWork: 2, meetings: 2 }
+};
+
+var VALID_WORK_CATEGORIES = ['membersAdded', 'socialWork', 'meetings'];
+
+// Valid Application Status Values
+var VALID_STATUSES = [
+  'Pending',
+  'Under Verification',
+  'More Info Required',
+  'Approved',
+  'Rejected',
+  'Inactive'
+];
+
+// ============================================================================
+// 1. INITIAL SETUP & SEED FUNCTIONS (Run from Apps Script Editor)
+// ============================================================================
+
+/**
+ * STEP A: Creates all 9 required tabs with headers, plain-text phone formatting,
+ * initial role counters, and default movement settings.
+ */
+function setupSheets() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  initTab_(ss, TABS.PEOPLE, [
+    'code', 'type', 'status', 'name', 'phone', 'email',
+    'district', 'constituency', 'block', 'panchayat', 'village',
+    'detailsJSON', 'adminNotes', 'joinDate', 'updatedAt',
+    'politicalPartyMember', 'politicalPartyName'
+  ]);
+
+  initTab_(ss, TABS.ACCOUNTS, [
+    'phone', 'passwordHash', 'code', 'createdAt'
+  ]);
+
+  initTab_(ss, TABS.SESSIONS, [
+    'token', 'userId', 'role', 'assignedDistrict', 'expiresAt', 'createdAt'
+  ]);
+
+  initTab_(ss, TABS.WORK_LOGS, [
+    'id', 'code', 'name', 'date', 'hours', 'activity',
+    'district', 'constituency', 'notes', 'loggedAt',
+    'category', 'count'
+  ]);
+
+  initTab_(ss, TABS.COUNTERS, [
+    'type', 'count'
+  ]);
+
+  initTab_(ss, TABS.ADMIN_USERS, [
+    'username', 'passwordHash', 'role', 'assignedDistrict'
+  ]);
+
+  initTab_(ss, TABS.NEWS, [
+    'id', 'dateEn', 'titleEn', 'bodyEn', 'titleOr', 'bodyOr',
+    'category', 'published', 'createdBy', 'createdAt'
+  ]);
+
+  initTab_(ss, TABS.SETTINGS, [
+    'key', 'value', 'updatedAt'
+  ]);
+
+  initTab_(ss, TABS.AUDIT_LOG, [
+    'timestamp', 'actorUsername', 'actorRole', 'action', 'targetCode', 'details'
+  ]);
+
+  // Format phone columns as Plain Text so Sheets never strips leading zeros
+  ss.getSheetByName(TABS.PEOPLE).getRange('E:E').setNumberFormat('@');
+  ss.getSheetByName(TABS.ACCOUNTS).getRange('A:A').setNumberFormat('@');
+
+  // Seed initial sequential counters for all 9 OSD categories
+  var countersSheet = ss.getSheetByName(TABS.COUNTERS);
+  var existingCounters = getColumnValuesSet_(countersSheet, 0);
+  ALL_ROLES.forEach(function (roleCode) {
+    if (!existingCounters[roleCode]) {
+      countersSheet.appendRow([roleCode, 0]);
+    }
+  });
+
+  // Seed default Settings if empty
+  var settingsSheet = ss.getSheetByName(TABS.SETTINGS);
+  var existingSettings = getColumnValuesSet_(settingsSheet, 0);
+  var now = new Date().toISOString();
+  var defaultSettings = [
+    ['movementName', 'OSD Movement (Odisha Swabhiman Defender)', now],
+    ['tagline', 'Ama Swabhiman, Ama Adhikar', now],
+    ['backupFolderName', BACKUP_FOLDER_NAME, now],
+    ['registrationMode', 'ADMIN_APPROVAL_NO_OTP', now],
+    ['roleTargetsJSON', JSON.stringify(DEFAULT_ROLE_TARGETS), now]
+  ];
+  defaultSettings.forEach(function (row) {
+    if (!existingSettings[row[0]]) {
+      settingsSheet.appendRow(row);
+    }
+  });
+
+  Logger.log('OSD Movement: All 9 sheet tabs are ready!');
+}
+
+/**
+ * STEP B: Creates the first super_admin account so you can log in immediately.
+ * Edit INITIAL_ADMIN_USERNAME / INITIAL_ADMIN_PASSWORD at the top before running.
+ */
+function createInitialAdmin() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var adminSheet = ss.getSheetByName(TABS.ADMIN_USERS);
+  if (!adminSheet) {
+    setupSheets();
+    adminSheet = ss.getSheetByName(TABS.ADMIN_USERS);
+  }
+
+  var data = adminSheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim().toLowerCase() === INITIAL_ADMIN_USERNAME.toLowerCase()) {
+      Logger.log('Admin "' + INITIAL_ADMIN_USERNAME + '" already exists. No duplicate created.');
+      return;
+    }
+  }
+
+  var saltedHash = hashPasswordSalted_(INITIAL_ADMIN_PASSWORD);
+  adminSheet.appendRow([
+    INITIAL_ADMIN_USERNAME,
+    saltedHash,
+    'super_admin',
+    '' // Empty assignedDistrict means access to ALL 30 Odisha districts
+  ]);
+
+  appendAuditLog_(
+    'SYSTEM',
+    'super_admin',
+    'createInitialAdmin',
+    INITIAL_ADMIN_USERNAME,
+    'Initial super_admin account created'
+  );
+
+  Logger.log('Initial super_admin created! Username: ' + INITIAL_ADMIN_USERNAME);
+}
+
+/**
+ * STEP C: Schedules an automatic daily backup around 2:00 AM.
+ */
+function setupDailyBackupTrigger() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'backupSpreadsheetDaily') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+
+  ScriptApp.newTrigger('backupSpreadsheetDaily')
+    .timeBased()
+    .everyDays(1)
+    .atHour(2)
+    .create();
+
+  Logger.log('Daily backup trigger installed (runs every day around 2:00 AM into Drive folder "' + BACKUP_FOLDER_NAME + '").');
+}
+
+/**
+ * Copies this entire Google Sheet into the Google Drive folder "OSD_Movement_Backups".
+ * Automatically trims backups older than MAX_BACKUPS_TO_KEEP (default: 30 days).
+ */
+function backupSpreadsheetDaily() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var folder = getOrCreateBackupFolder_(BACKUP_FOLDER_NAME);
+  var timestamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd_HHmm');
+  var backupName = 'OSD_Movement_Backup_' + timestamp;
+
+  var file = DriveApp.getFileById(ss.getId());
+  var copy = file.makeCopy(backupName, folder);
+
+  // Prune old backups beyond MAX_BACKUPS_TO_KEEP
+  var files = [];
+  var iter = folder.getFiles();
+  while (iter.hasNext()) {
+    var f = iter.next();
+    files.push({ file: f, created: f.getDateCreated().getTime() });
+  }
+  files.sort(function (a, b) { return b.created - a.created; });
+  for (var i = MAX_BACKUPS_TO_KEEP; i < files.length; i++) {
+    files[i].file.setTrashed(true);
+  }
+
+  appendAuditLog_(
+    'SYSTEM',
+    'system',
+    'backupSpreadsheetDaily',
+    copy.getId(),
+    'Created daily backup: ' + backupName
+  );
+
+  Logger.log('Backup created successfully: ' + backupName + ' (ID: ' + copy.getId() + ')');
+}
+
+// ============================================================================
+// 2. HTTP ENTRY POINTS (doGet Health Check + doPost 17-Action Router)
+// ============================================================================
+
+function doGet() {
+  return jsonResponse_({
+    success: true,
+    service: 'OSD Movement (Odisha Swabhiman Defender) API',
+    version: '2.0',
+    status: 'online',
+    timestamp: new Date().toISOString()
+  });
+}
+
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonResponse_({ success: false, error: 'Empty request body.' });
+    }
+
+    var payload = JSON.parse(e.postData.contents);
+    var action  = payload.action || '';
+    var token   = payload.token || '';
+    var data    = payload.data || {};
+    var result;
+
+    switch (action) {
+      // ---- Member & Public Actions (8) ----
+      case 'register':
+        result = handleRegister_(data);
+        break;
+      case 'login':
+        result = handleLogin_(data);
+        break;
+      case 'logout':
+        result = handleLogout_(token);
+        break;
+      case 'getMyProfile':
+        result = handleGetMyProfile_(token);
+        break;
+      case 'updateMyProfile':
+        result = handleUpdateMyProfile_(token, data);
+        break;
+      case 'logWork':
+        result = handleLogWork_(token, data);
+        break;
+      case 'getMyWorkLogs':
+        result = handleGetMyWorkLogs_(token);
+        break;
+      case 'getPublicNews':
+        result = handleGetPublicNews_();
+        break;
+      case 'getRoleTargets':
+        result = handleGetRoleTargets_();
+        break;
+
+      // ---- Admin Actions (10) ----
+      case 'adminLogin':
+        result = handleAdminLogin_(data);
+        break;
+      case 'adminListApplications':
+        result = handleAdminListApplications_(token, data);
+        break;
+      case 'adminGetApplication':
+        result = handleAdminGetApplication_(token, data);
+        break;
+      case 'adminUpdateStatus':
+        result = handleAdminUpdateStatus_(token, data);
+        break;
+      case 'adminChangeCategory':
+        result = handleAdminChangeCategory_(token, data);
+        break;
+      case 'adminOrgSummary':
+        result = handleAdminOrgSummary_(token);
+        break;
+      case 'adminExport':
+        result = handleAdminExport_(token, data);
+        break;
+      case 'adminAddNews':
+        result = handleAdminAddNews_(token, data);
+        break;
+      case 'adminListAuditLog':
+        result = handleAdminListAuditLog_(token, data);
+        break;
+      case 'adminUpdateRoleTargets':
+        result = handleAdminUpdateRoleTargets_(token, data);
+        break;
+
+      default:
+        result = { success: false, error: 'Unknown action: ' + action };
+    }
+
+    return jsonResponse_(result);
+  } catch (err) {
+    return jsonResponse_({
+      success: false,
+      error: 'Server error: ' + (err && err.message ? err.message : String(err))
+    });
+  }
+}
+
+// ============================================================================
+// 3. PUBLIC & MEMBER HANDLERS (8 Actions)
+// ============================================================================
+
+function handleRegister_(data) {
+  var name         = sanitizeText_(data.name);
+  var phone        = normalizePhone_(data.phone);
+  var password     = String(data.password || '');
+  var roleType     = sanitizeText_(data.type || data.role || 'OSD-PM').toUpperCase();
+  var district     = sanitizeText_(data.district);
+  var constituency = sanitizeText_(data.constituency);
+
+  // Conditional Political Party Membership (for ECI Registration Eligibility tracking)
+  var partyMemberRaw = sanitizeText_(data.politicalPartyMember);
+  var politicalPartyMember = (partyMemberRaw === 'Yes' || partyMemberRaw === 'No') ? partyMemberRaw : 'No';
+  var politicalPartyName = politicalPartyMember === 'Yes'
+    ? sanitizeText_(data.politicalPartyName)
+    : 'None';
+
+  if (!name) return { success: false, error: 'Full name is required.' };
+  if (phone.length !== 10) return { success: false, error: 'A valid 10-digit mobile number is required.' };
+  if (password.length < 6) return { success: false, error: 'Password must be at least 6 characters.' };
+  if (!district || !constituency) return { success: false, error: 'District and Assembly Constituency are required.' };
+  if (politicalPartyMember === 'Yes' && !politicalPartyName) {
+    return { success: false, error: 'Please specify the political party name.' };
+  }
+  if (OPEN_SELF_APPLY_ROLES.indexOf(roleType) === -1) {
+    return { success: false, error: 'Invalid or restricted category. Founding Circle (OSD-FC) and Advisory Council (OSD-AC) are by invitation/admin appointment only.' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  try {
+    var ss            = SpreadsheetApp.getActiveSpreadsheet();
+    var accountsSheet = ss.getSheetByName(TABS.ACCOUNTS);
+    var peopleSheet   = ss.getSheetByName(TABS.PEOPLE);
+    var countersSheet = ss.getSheetByName(TABS.COUNTERS);
+
+    // Prevent duplicate phone registration
+    var accData = accountsSheet.getDataRange().getValues();
+    for (var i = 1; i < accData.length; i++) {
+      if (normalizePhone_(accData[i][0]) === phone) {
+        return { success: false, error: 'This mobile number is already registered. Please log in instead.' };
+      }
+    }
+
+    // Increment sequential counter atomically under ScriptLock
+    var cData = countersSheet.getDataRange().getValues();
+    var nextCount = 1;
+    var counterRow = -1;
+    for (var j = 1; j < cData.length; j++) {
+      if (String(cData[j][0]).trim() === roleType) {
+        counterRow = j + 1;
+        nextCount = (parseInt(cData[j][1], 10) || 0) + 1;
+        break;
+      }
+    }
+    if (counterRow > 0) {
+      countersSheet.getRange(counterRow, 2).setValue(nextCount);
+    } else {
+      countersSheet.appendRow([roleType, nextCount]);
+    }
+
+    var paddedCount = ('00000' + nextCount).slice(-5);
+    var uniqueCode  = roleType + '-' + paddedCount;
+    var now         = new Date().toISOString();
+
+    var detailsObj = {
+      occupation: sanitizeText_(data.occupation),
+      skills: sanitizeText_(data.skills),
+      photo: data.photo ? String(data.photo) : '',
+      reason: sanitizeText_(data.reason),
+      politicalPartyMember: politicalPartyMember,
+      politicalPartyName: politicalPartyName,
+      standardDeclaration: Boolean(data.standardDeclaration !== false),
+      leadershipDeclaration: Boolean(data.leadershipDeclaration),
+      workingProfessionalDeclaration: Boolean(data.workingProfessionalDeclaration),
+      transferConsent: Boolean(data.transferConsent)
+    };
+
+    var saltedHash = hashPasswordSalted_(password);
+
+    peopleSheet.appendRow([
+      uniqueCode,
+      roleType,
+      'Pending',
+      name,
+      "'" + phone,
+      sanitizeText_(data.email),
+      district,
+      constituency,
+      sanitizeText_(data.block),
+      sanitizeText_(data.panchayat),
+      sanitizeText_(data.village),
+      JSON.stringify(detailsObj),
+      'Submitted via OSD Movement Portal (Awaiting Admin Verification)',
+      now,
+      now,
+      politicalPartyMember,
+      politicalPartyName
+    ]);
+
+    accountsSheet.appendRow([
+      "'" + phone,
+      saltedHash,
+      uniqueCode,
+      now
+    ]);
+
+    var sessionToken = createSession_(uniqueCode, 'member', '');
+
+    return {
+      success: true,
+      code: uniqueCode,
+      status: 'Pending',
+      token: sessionToken,
+      member: {
+        code: uniqueCode,
+        type: roleType,
+        status: 'Pending',
+        name: name,
+        phone: phone,
+        email: sanitizeText_(data.email),
+        district: district,
+        constituency: constituency,
+        block: sanitizeText_(data.block),
+        panchayat: sanitizeText_(data.panchayat),
+        village: sanitizeText_(data.village),
+        politicalPartyMember: politicalPartyMember,
+        politicalPartyName: politicalPartyName,
+        details: detailsObj,
+        photo: detailsObj.photo || '',
+        joinDate: now
+      },
+      roleTargets: getRoleTargetsConfig_(),
+      message: 'Application submitted! Your OSD code is ' + uniqueCode + '. Status: Pending admin approval.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleLogin_(data) {
+  var phone    = normalizePhone_(data.phone);
+  var password = String(data.password || '');
+
+  if (phone.length !== 10 || !password) {
+    return { success: false, error: 'Mobile number and password are required.' };
+  }
+
+  var ss      = SpreadsheetApp.getActiveSpreadsheet();
+  var accData = ss.getSheetByName(TABS.ACCOUNTS).getDataRange().getValues();
+  var memberCode = null;
+
+  for (var i = 1; i < accData.length; i++) {
+    if (normalizePhone_(accData[i][0]) === phone) {
+      if (!verifyPasswordSalted_(password, String(accData[i][1] || ''))) {
+        return { success: false, error: 'Incorrect password.' };
+      }
+      memberCode = String(accData[i][2]).trim();
+      break;
+    }
+  }
+
+  if (!memberCode) {
+    return { success: false, error: 'No account found for this mobile number.' };
+  }
+
+  var member = findPersonByCode_(memberCode);
+  if (!member) {
+    return { success: false, error: 'Member profile record not found.' };
+  }
+
+  var sessionToken = createSession_(memberCode, 'member', '');
+
+  return {
+    success: true,
+    token: sessionToken,
+    member: member,
+    roleTargets: getRoleTargetsConfig_()
+  };
+}
+
+function handleLogout_(token) {
+  if (!token) return { success: true, message: 'Logged out.' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss    = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(TABS.SESSIONS);
+    var rows  = sheet.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      if (String(rows[i][0]).trim() === String(token).trim()) {
+        sheet.deleteRow(i + 1);
+      }
+    }
+    return { success: true, message: 'Session ended successfully.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleGetMyProfile_(token) {
+  var session = validateSession_(token, ['member']);
+  if (!session) return { success: false, error: 'Unauthorized or expired session.' };
+
+  var member = findPersonByCode_(session.userId);
+  if (!member) return { success: false, error: 'Profile not found.' };
+
+  return {
+    success: true,
+    member: member,
+    roleTargets: getRoleTargetsConfig_()
+  };
+}
+
+function handleUpdateMyProfile_(token, data) {
+  var session = validateSession_(token, ['member']);
+  if (!session) return { success: false, error: 'Unauthorized or expired session.' };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss    = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(TABS.PEOPLE);
+    var rows  = sheet.getDataRange().getValues();
+
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === session.userId) {
+        var rowNum = i + 1;
+        var currentDetails = safeParseJson_(rows[i][11]);
+
+        if (data.email !== undefined)     sheet.getRange(rowNum, 6).setValue(sanitizeText_(data.email));
+        if (data.block !== undefined)     sheet.getRange(rowNum, 9).setValue(sanitizeText_(data.block));
+        if (data.panchayat !== undefined) sheet.getRange(rowNum, 10).setValue(sanitizeText_(data.panchayat));
+        if (data.village !== undefined)   sheet.getRange(rowNum, 11).setValue(sanitizeText_(data.village));
+
+        if (data.occupation !== undefined) currentDetails.occupation = sanitizeText_(data.occupation);
+        if (data.skills !== undefined)     currentDetails.skills     = sanitizeText_(data.skills);
+        if (data.reason !== undefined)     currentDetails.reason     = sanitizeText_(data.reason);
+        if (data.workingProfessionalDeclaration !== undefined) {
+          currentDetails.workingProfessionalDeclaration = Boolean(data.workingProfessionalDeclaration);
+        }
+        if (data.transferConsent !== undefined) {
+          currentDetails.transferConsent = Boolean(data.transferConsent);
+        }
+        if (data.photo !== undefined) {
+          currentDetails.photo = String(data.photo || '');
+        }
+        if (data.requestedRole !== undefined) {
+          currentDetails.requestedRole = sanitizeText_(data.requestedRole);
+        }
+        if (data.roleChangeReason !== undefined) {
+          currentDetails.roleChangeReason = sanitizeText_(data.roleChangeReason);
+        }
+        if (data.roleChangeStatus !== undefined) {
+          currentDetails.roleChangeStatus = sanitizeText_(data.roleChangeStatus);
+        }
+        if (data.roleChangeDate !== undefined) {
+          currentDetails.roleChangeDate = sanitizeText_(data.roleChangeDate);
+        }
+
+        sheet.getRange(rowNum, 12).setValue(JSON.stringify(currentDetails));
+        sheet.getRange(rowNum, 15).setValue(new Date().toISOString());
+
+        return {
+          success: true,
+          member: findPersonByCode_(session.userId),
+          message: 'Profile updated successfully.'
+        };
+      }
+    }
+    return { success: false, error: 'Member record not found.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleLogWork_(token, data) {
+  var session = validateSession_(token, ['member']);
+  if (!session) return { success: false, error: 'Unauthorized or expired session.' };
+
+  var activity = sanitizeText_(data.activity);
+  if (!activity) return { success: false, error: 'Activity description is required.' };
+
+  var member = findPersonByCode_(session.userId);
+  if (!member) return { success: false, error: 'Member profile not found.' };
+
+  var category = normalizeWorkCategory_(data.category, activity);
+  var count = Math.max(1, parseInt(data.count, 10) || 1);
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss           = SpreadsheetApp.getActiveSpreadsheet();
+    var workSheet    = ss.getSheetByName(TABS.WORK_LOGS);
+    var id           = Utilities.getUuid();
+    var loggedAt     = new Date().toISOString();
+    var dateStr      = sanitizeText_(data.date) || loggedAt.slice(0, 10);
+    var hours        = Number(data.hours) || 0;
+    var district     = sanitizeText_(data.district) || member.district;
+    var constituency = sanitizeText_(data.constituency) || member.constituency;
+    var notes        = sanitizeText_(data.notes);
+
+    workSheet.appendRow([
+      id,
+      member.code,
+      member.name,
+      dateStr,
+      hours,
+      activity,
+      district,
+      constituency,
+      notes,
+      loggedAt,
+      category,
+      count
+    ]);
+
+    return {
+      success: true,
+      workLog: {
+        id: id,
+        code: member.code,
+        name: member.name,
+        date: dateStr,
+        hours: hours,
+        activity: activity,
+        district: district,
+        constituency: constituency,
+        notes: notes,
+        loggedAt: loggedAt,
+        category: category,
+        count: count
+      },
+      message: 'Work activity logged successfully.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleGetMyWorkLogs_(token) {
+  var session = validateSession_(token, ['member']);
+  if (!session) return { success: false, error: 'Unauthorized or expired session.' };
+
+  var ss   = SpreadsheetApp.getActiveSpreadsheet();
+  var rows = ss.getSheetByName(TABS.WORK_LOGS).getDataRange().getValues();
+  var logs = [];
+
+  for (var i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][1]).trim() === session.userId) {
+      var activityStr = String(rows[i][5] || '');
+      var cat = normalizeWorkCategory_(rows[i][10], activityStr);
+      var cnt = Math.max(1, parseInt(rows[i][11], 10) || 1);
+      logs.push({
+        id:           String(rows[i][0]),
+        code:         String(rows[i][1]),
+        name:         String(rows[i][2]),
+        date:         formatCellDate_(rows[i][3]),
+        hours:        Number(rows[i][4]) || 0,
+        activity:     activityStr,
+        district:     String(rows[i][6]),
+        constituency: String(rows[i][7]),
+        notes:        String(rows[i][8]),
+        loggedAt:     formatCellIso_(rows[i][9]),
+        category:     cat,
+        count:        cnt
+      });
+    }
+  }
+
+  return {
+    success: true,
+    total: logs.length,
+    workLogs: logs,
+    roleTargets: getRoleTargetsConfig_()
+  };
+}
+
+function handleGetPublicNews_() {
+  var ss        = SpreadsheetApp.getActiveSpreadsheet();
+  var newsSheet = ss.getSheetByName(TABS.NEWS);
+  var newsRows  = newsSheet ? newsSheet.getDataRange().getValues() : [];
+  var news      = [];
+
+  for (var i = newsRows.length - 1; i >= 1; i--) {
+    var pub = newsRows[i][7];
+    if (pub === true || String(pub).toLowerCase() === 'true' || pub === 1) {
+      news.push({
+        id:        String(newsRows[i][0]),
+        dateEn:    String(newsRows[i][1]),
+        titleEn:   String(newsRows[i][2]),
+        bodyEn:    String(newsRows[i][3]),
+        titleOr:   String(newsRows[i][4]),
+        bodyOr:    String(newsRows[i][5]),
+        category:  String(newsRows[i][6] || 'Announcement'),
+        createdAt: formatCellIso_(newsRows[i][9])
+      });
+    }
+  }
+
+  // Real aggregated movement metrics from People sheet
+  var peopleRows = ss.getSheetByName(TABS.PEOPLE).getDataRange().getValues();
+  var totalMembers = 0;
+  var approvedMembers = 0;
+  var activeDistrictsSet = {};
+  var activeConstituenciesSet = {};
+
+  for (var j = 1; j < peopleRows.length; j++) {
+    var code = String(peopleRows[j][0]).trim();
+    if (!code) continue;
+    totalMembers++;
+    var status = String(peopleRows[j][2]).trim();
+    var dist   = String(peopleRows[j][6]).trim();
+    var consti = String(peopleRows[j][7]).trim();
+
+    if (status === 'Approved') {
+      approvedMembers++;
+    }
+    if (dist && status !== 'Rejected' && status !== 'Inactive') {
+      activeDistrictsSet[dist] = true;
+    }
+    if (consti && status !== 'Rejected' && status !== 'Inactive') {
+      activeConstituenciesSet[dist + '|' + consti] = true;
+    }
+  }
+
+  return {
+    success: true,
+    news: news,
+    roleTargets: getRoleTargetsConfig_(),
+    stats: {
+      totalMembers: totalMembers,
+      approvedMembers: approvedMembers,
+      activeDistricts: Object.keys(activeDistrictsSet).length,
+      activeConstituencies: Object.keys(activeConstituenciesSet).length
+    }
+  };
+}
+
+// ============================================================================
+// 4. ADMIN HANDLERS (9 Actions - Token Verified + Audit Logged)
+// ============================================================================
+
+function handleAdminLogin_(data) {
+  var username = sanitizeText_(data.username);
+  var password = String(data.password || '');
+
+  if (!username || !password) {
+    return { success: false, error: 'Username and password are required.' };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var adminSheet = ss.getSheetByName(TABS.ADMIN_USERS);
+  if (!adminSheet) {
+    return { success: false, error: 'AdminUsers sheet tab not found. Please run setupSheets() in Apps Script.' };
+  }
+
+  var rows = adminSheet.getDataRange().getValues();
+  if (rows.length <= 1) {
+    return { success: false, error: 'No admin user configured in AdminUsers sheet. Please run updateAdminCredentials().' };
+  }
+
+  for (var i = 1; i < rows.length; i++) {
+    var rowUser = String(rows[i][0]).trim();
+    if (rowUser.toLowerCase() === username.toLowerCase()) {
+      var storedHash = String(rows[i][1] || '').trim();
+      if (!verifyPasswordSalted_(password, storedHash)) {
+        appendAuditLog_(username, 'unknown', 'adminLoginFailed', username, 'Invalid password attempt');
+        return { success: false, error: 'Invalid admin credentials.' };
+      }
+
+      var role             = String(rows[i][2] || 'super_admin').trim().toLowerCase();
+      var assignedDistrict = String(rows[i][3] || '').trim();
+      var sessionToken     = createSession_(rowUser, role, assignedDistrict);
+
+      appendAuditLog_(
+        rowUser,
+        role,
+        'adminLogin',
+        rowUser,
+        'Admin authenticated' + (assignedDistrict ? ' (District: ' + assignedDistrict + ')' : ' (All Districts)')
+      );
+
+      return {
+        success: true,
+        token: sessionToken,
+        adminToken: sessionToken,
+        sessionToken: sessionToken,
+        admin: {
+          username: rowUser,
+          role: role,
+          assignedDistrict: assignedDistrict
+        },
+        user: {
+          username: rowUser,
+          role: role,
+          assignedDistrict: assignedDistrict
+        }
+      };
+    }
+  }
+
+  return { success: false, error: 'Admin user not found. Please check username or run updateAdminCredentials().' };
+}
+
+function handleAdminListApplications_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var statusFilter   = sanitizeText_(data.status);
+  var typeFilter     = sanitizeText_(data.type || data.category);
+  var districtFilter = admin.role === 'district_admin'
+    ? admin.assignedDistrict
+    : sanitizeText_(data.district);
+  var search         = sanitizeText_(data.search).toLowerCase();
+
+  var ss   = SpreadsheetApp.getActiveSpreadsheet();
+  var rows = ss.getSheetByName(TABS.PEOPLE).getDataRange().getValues();
+  var monthPrefix = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM');
+  var monthlyProgressMap = getMonthlyWorkProgressMap_(ss, monthPrefix);
+  var applications = [];
+
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var person = rowToPerson_(rows[i]);
+    if (!person.code) continue;
+
+    if (districtFilter && person.district.toLowerCase() !== districtFilter.toLowerCase()) {
+      continue;
+    }
+    if (statusFilter && statusFilter !== 'All' && person.status !== statusFilter) {
+      continue;
+    }
+    if (typeFilter && typeFilter !== 'All' && person.type !== typeFilter) {
+      continue;
+    }
+    if (search) {
+      var haystack = (
+        person.code + ' ' + person.name + ' ' + person.phone + ' ' +
+        person.district + ' ' + person.constituency + ' ' + person.type + ' ' +
+        (person.politicalPartyName || '')
+      ).toLowerCase();
+      if (haystack.indexOf(search) === -1) continue;
+    }
+
+    person.monthlyProgress = monthlyProgressMap[person.code] || {
+      membersAdded: 0,
+      socialWork: 0,
+      meetings: 0,
+      totalLogs: 0
+    };
+    applications.push(person);
+  }
+
+  return {
+    success: true,
+    scope: admin.role === 'district_admin' ? admin.assignedDistrict : 'ALL_DISTRICTS',
+    total: applications.length,
+    currentMonth: monthPrefix,
+    roleTargets: getRoleTargetsConfig_(),
+    applications: applications
+  };
+}
+
+function handleAdminGetApplication_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var code = sanitizeText_(data.code);
+  if (!code) return { success: false, error: 'Member code is required.' };
+
+  var person = findPersonByCode_(code);
+  if (!person) return { success: false, error: 'Application not found for code: ' + code };
+
+  if (!canAdminAccessDistrict_(admin, person.district)) {
+    return { success: false, error: 'Access denied: Applicant is outside your assigned district.' };
+  }
+
+  var ss       = SpreadsheetApp.getActiveSpreadsheet();
+  var workRows = ss.getSheetByName(TABS.WORK_LOGS).getDataRange().getValues();
+  var workLogs = [];
+  var monthPrefix = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM');
+  var monthlyProgress = { membersAdded: 0, socialWork: 0, meetings: 0, totalLogs: 0 };
+
+  for (var i = workRows.length - 1; i >= 1; i--) {
+    if (String(workRows[i][1]).trim() === code) {
+      var dateStr = formatCellDate_(workRows[i][3]);
+      var loggedIso = formatCellIso_(workRows[i][9]);
+      var activityStr = String(workRows[i][5] || '');
+      var cat = normalizeWorkCategory_(workRows[i][10], activityStr);
+      var cnt = Math.max(1, parseInt(workRows[i][11], 10) || 1);
+
+      var logMonth = (dateStr && dateStr.length >= 7) ? dateStr.slice(0, 7) : (loggedIso ? loggedIso.slice(0, 7) : '');
+      if (logMonth === monthPrefix) {
+        monthlyProgress[cat] = (monthlyProgress[cat] || 0) + cnt;
+        monthlyProgress.totalLogs++;
+      }
+
+      workLogs.push({
+        id:           String(workRows[i][0]),
+        date:         dateStr,
+        hours:        Number(workRows[i][4]) || 0,
+        activity:     activityStr,
+        constituency: String(workRows[i][7]),
+        notes:        String(workRows[i][8]),
+        loggedAt:     loggedIso,
+        category:     cat,
+        count:        cnt
+      });
+    }
+  }
+
+  person.monthlyProgress = monthlyProgress;
+
+  return {
+    success: true,
+    application: person,
+    workLogs: workLogs,
+    monthlyProgress: monthlyProgress,
+    currentMonth: monthPrefix,
+    roleTargets: getRoleTargetsConfig_()
+  };
+}
+
+function handleAdminUpdateStatus_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var code       = sanitizeText_(data.code);
+  var newStatus  = sanitizeText_(data.status || data.newStatus);
+  var adminNotes = data.adminNotes !== undefined ? sanitizeText_(data.adminNotes) : null;
+
+  if (!code) return { success: false, error: 'Member code is required.' };
+  if (VALID_STATUSES.indexOf(newStatus) === -1) {
+    return { success: false, error: 'Invalid status. Allowed: ' + VALID_STATUSES.join(', ') };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss    = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(TABS.PEOPLE);
+    var rows  = sheet.getDataRange().getValues();
+
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === code) {
+        var district = String(rows[i][6]).trim();
+        if (!canAdminAccessDistrict_(admin, district)) {
+          return { success: false, error: 'Access denied: Applicant is outside your assigned district.' };
+        }
+
+        var oldStatus = String(rows[i][2]).trim();
+        var rowNum    = i + 1;
+        var now       = new Date().toISOString();
+
+        sheet.getRange(rowNum, 3).setValue(newStatus);
+        if (adminNotes !== null) {
+          sheet.getRange(rowNum, 13).setValue(adminNotes);
+        }
+        sheet.getRange(rowNum, 15).setValue(now);
+
+        appendAuditLog_(
+          admin.userId,
+          admin.role,
+          'adminUpdateStatus',
+          code,
+          'Status changed: ' + oldStatus + ' -> ' + newStatus + (adminNotes ? ' | Notes: ' + adminNotes : '')
+        );
+
+        return {
+          success: true,
+          application: findPersonByCode_(code),
+          message: 'Status for ' + code + ' updated to ' + newStatus + '.'
+        };
+      }
+    }
+    return { success: false, error: 'Member code not found: ' + code };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAdminChangeCategory_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var code        = sanitizeText_(data.code);
+  var newCategory = sanitizeText_(data.newCategory || data.category || data.type).toUpperCase();
+  var adminNotes  = data.adminNotes !== undefined ? sanitizeText_(data.adminNotes) : null;
+
+  if (!code) return { success: false, error: 'Member code is required.' };
+  if (ALL_ROLES.indexOf(newCategory) === -1) {
+    return { success: false, error: 'Invalid category. Allowed: ' + ALL_ROLES.join(', ') };
+  }
+  if (newCategory === 'OSD-AC' && admin.role !== 'super_admin') {
+    return { success: false, error: 'Only super_admin can appoint members to the Advisory Council (OSD-AC).' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss    = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(TABS.PEOPLE);
+    var rows  = sheet.getDataRange().getValues();
+
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === code) {
+        var district = String(rows[i][6]).trim();
+        if (!canAdminAccessDistrict_(admin, district)) {
+          return { success: false, error: 'Access denied: Member is outside your assigned district.' };
+        }
+
+        var oldCategory = String(rows[i][1]).trim();
+        var rowNum      = i + 1;
+        var now         = new Date().toISOString();
+
+        sheet.getRange(rowNum, 2).setValue(newCategory);
+        if (data.approveIfPromoting === true || newCategory === 'OSD-AC') {
+          sheet.getRange(rowNum, 3).setValue('Approved');
+        }
+        var currentDetails = safeParseJson_(rows[i][11]);
+        if (currentDetails && (currentDetails.requestedRole || currentDetails.roleChangeStatus)) {
+          delete currentDetails.requestedRole;
+          currentDetails.roleChangeStatus = 'Approved';
+          sheet.getRange(rowNum, 12).setValue(JSON.stringify(currentDetails));
+        }
+        if (adminNotes !== null) {
+          sheet.getRange(rowNum, 13).setValue(adminNotes);
+        }
+        sheet.getRange(rowNum, 15).setValue(now);
+
+        appendAuditLog_(
+          admin.userId,
+          admin.role,
+          'adminChangeCategory',
+          code,
+          'Category changed: ' + oldCategory + ' -> ' + newCategory + (adminNotes ? ' | Notes: ' + adminNotes : '')
+        );
+
+        return {
+          success: true,
+          application: findPersonByCode_(code),
+          message: 'Category for ' + code + ' updated to ' + newCategory + '.'
+        };
+      }
+    }
+    return { success: false, error: 'Member code not found: ' + code };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAdminOrgSummary_(token) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var ss   = SpreadsheetApp.getActiveSpreadsheet();
+  var rows = ss.getSheetByName(TABS.PEOPLE).getDataRange().getValues();
+
+  var totals = {
+    total: 0,
+    approved: 0,
+    pending: 0,
+    underVerification: 0,
+    moreInfoRequired: 0,
+    rejected: 0,
+    inactive: 0,
+    eciEligibleApproved: 0,
+    eciEligibleTotal: 0
+  };
+  var districts = {};
+  var activeDistrictsCount = 0;
+
+  for (var i = 1; i < rows.length; i++) {
+    var person = rowToPerson_(rows[i]);
+    if (!person.code) continue;
+
+    var status       = person.status;
+    var district     = person.district || 'Unassigned';
+    var constituency = person.constituency || 'Unassigned';
+
+    if (!canAdminAccessDistrict_(admin, district)) continue;
+
+    totals.total++;
+    if (status === 'Approved')                totals.approved++;
+    else if (status === 'Pending')            totals.pending++;
+    else if (status === 'Under Verification') totals.underVerification++;
+    else if (status === 'More Info Required') totals.moreInfoRequired++;
+    else if (status === 'Rejected')           totals.rejected++;
+    else if (status === 'Inactive')           totals.inactive++;
+
+    if (person.politicalPartyMember === 'No') {
+      totals.eciEligibleTotal++;
+      if (status === 'Approved') {
+        totals.eciEligibleApproved++;
+      }
+    }
+
+    if (!districts[district]) {
+      districts[district] = { total: 0, approved: 0, pending: 0, constituencies: {} };
+    }
+    districts[district].total++;
+    if (status === 'Approved') districts[district].approved++;
+    if (status === 'Pending' || status === 'Under Verification') districts[district].pending++;
+
+    if (!districts[district].constituencies[constituency]) {
+      districts[district].constituencies[constituency] = { total: 0, approved: 0, pending: 0 };
+    }
+    districts[district].constituencies[constituency].total++;
+    if (status === 'Approved') districts[district].constituencies[constituency].approved++;
+    if (status === 'Pending' || status === 'Under Verification') {
+      districts[district].constituencies[constituency].pending++;
+    }
+  }
+
+  Object.keys(districts).forEach(function (d) {
+    if (d !== 'Unassigned' && districts[d].total > 0) {
+      activeDistrictsCount++;
+    }
+  });
+
+  return {
+    success: true,
+    scope: admin.role === 'district_admin' ? admin.assignedDistrict : 'ALL_DISTRICTS',
+    activeDistricts: activeDistrictsCount,
+    totals: totals,
+    districts: districts,
+    roleTargets: getRoleTargetsConfig_()
+  };
+}
+
+function handleGetRoleTargets_() {
+  return {
+    success: true,
+    roleTargets: getRoleTargetsConfig_()
+  };
+}
+
+function handleAdminUpdateRoleTargets_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+  if (admin.role !== 'super_admin') {
+    return { success: false, error: 'Only super_admin can customize role monthly targets.' };
+  }
+
+  var incoming = (data && data.roleTargets && typeof data.roleTargets === 'object') ? data.roleTargets : null;
+  if (!incoming) {
+    return { success: false, error: 'Invalid roleTargets payload.' };
+  }
+
+  var merged = getRoleTargetsConfig_();
+  ALL_ROLES.forEach(function (roleCode) {
+    if (incoming[roleCode] && typeof incoming[roleCode] === 'object') {
+      var r = incoming[roleCode];
+      merged[roleCode] = {
+        membersAdded: Math.max(0, parseInt(r.membersAdded, 10) || 0),
+        socialWork:   Math.max(0, parseInt(r.socialWork, 10) || 0),
+        meetings:     Math.max(0, parseInt(r.meetings, 10) || 0)
+      };
+    }
+  });
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var settingsSheet = ss.getSheetByName(TABS.SETTINGS);
+    var rows = settingsSheet.getDataRange().getValues();
+    var now = new Date().toISOString();
+    var jsonStr = JSON.stringify(merged);
+    var updated = false;
+
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === 'roleTargetsJSON') {
+        settingsSheet.getRange(i + 1, 2).setValue(jsonStr);
+        settingsSheet.getRange(i + 1, 3).setValue(now);
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      settingsSheet.appendRow(['roleTargetsJSON', jsonStr, now]);
+    }
+
+    appendAuditLog_(
+      admin.userId,
+      admin.role,
+      'adminUpdateRoleTargets',
+      'roleTargetsJSON',
+      'Updated role monthly targets configuration'
+    );
+
+    return {
+      success: true,
+      roleTargets: merged,
+      message: 'Role monthly targets updated successfully.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAdminExport_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var statusFilter   = sanitizeText_(data.status);
+  var districtFilter = admin.role === 'district_admin'
+    ? admin.assignedDistrict
+    : sanitizeText_(data.district);
+
+  var ss   = SpreadsheetApp.getActiveSpreadsheet();
+  var rows = ss.getSheetByName(TABS.PEOPLE).getDataRange().getValues();
+
+  var headers = [
+    'Code', 'Category', 'Status', 'Name', 'Phone', 'Email',
+    'District', 'Constituency', 'Block', 'Panchayat', 'Village',
+    'Occupation', 'Skills', 'PoliticalPartyMember', 'PoliticalPartyName',
+    'WorkingProfessionalDecl', 'TransferConsent',
+    'AdminNotes', 'JoinDate', 'UpdatedAt'
+  ];
+
+  var csvLines = [headers.map(csvEscape_).join(',')];
+  var count = 0;
+
+  for (var i = 1; i < rows.length; i++) {
+    var p = rowToPerson_(rows[i]);
+    if (!p.code) continue;
+    if (districtFilter && p.district.toLowerCase() !== districtFilter.toLowerCase()) continue;
+    if (statusFilter && statusFilter !== 'All' && p.status !== statusFilter) continue;
+
+    var d = p.details || {};
+    var line = [
+      p.code, p.type, p.status, p.name, p.phone, p.email,
+      p.district, p.constituency, p.block, p.panchayat, p.village,
+      d.occupation || '',
+      d.skills || '',
+      p.politicalPartyMember || '',
+      p.politicalPartyName || '',
+      d.workingProfessionalDeclaration ? 'Yes' : 'No',
+      d.transferConsent ? 'Yes' : 'No',
+      p.adminNotes,
+      p.joinDate,
+      p.updatedAt
+    ].map(csvEscape_).join(',');
+
+    csvLines.push(line);
+    count++;
+  }
+
+  appendAuditLog_(
+    admin.userId,
+    admin.role,
+    'adminExport',
+    districtFilter || 'ALL',
+    'Exported ' + count + ' records to CSV (statusFilter=' + (statusFilter || 'All') + ')'
+  );
+
+  return {
+    success: true,
+    rowCount: count,
+    filename: 'OSD_Members_' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd') + '.csv',
+    csv: csvLines.join('\n')
+  };
+}
+
+function handleAdminAddNews_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var titleEn   = sanitizeText_(data.titleEn || data.title);
+  var bodyEn    = sanitizeText_(data.bodyEn || data.body);
+  var titleOr   = sanitizeText_(data.titleOr) || titleEn;
+  var bodyOr    = sanitizeText_(data.bodyOr) || bodyEn;
+  var category  = sanitizeText_(data.category) || 'Announcement';
+  var published = data.published !== false;
+
+  if (!titleEn || !bodyEn) {
+    return { success: false, error: 'Headline and content are required.' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss     = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet  = ss.getSheetByName(TABS.NEWS);
+    var id     = Utilities.getUuid();
+    var now    = new Date().toISOString();
+    var dateEn = sanitizeText_(data.dateEn) ||
+      Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MMMM dd, yyyy');
+
+    sheet.appendRow([
+      id,
+      dateEn,
+      titleEn,
+      bodyEn,
+      titleOr,
+      bodyOr,
+      category,
+      published,
+      admin.userId,
+      now
+    ]);
+
+    appendAuditLog_(
+      admin.userId,
+      admin.role,
+      'adminAddNews',
+      id,
+      'Published news: ' + titleEn
+    );
+
+    return {
+      success: true,
+      news: {
+        id: id,
+        dateEn: dateEn,
+        titleEn: titleEn,
+        bodyEn: bodyEn,
+        titleOr: titleOr,
+        bodyOr: bodyOr,
+        category: category,
+        published: published,
+        createdBy: admin.userId,
+        createdAt: now
+      },
+      message: 'Announcement published successfully.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAdminListAuditLog_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var limit        = Math.min(parseInt(data.limit, 10) || 100, 500);
+  var actionFilter = sanitizeText_(data.actionFilter);
+
+  var ss      = SpreadsheetApp.getActiveSpreadsheet();
+  var rows    = ss.getSheetByName(TABS.AUDIT_LOG).getDataRange().getValues();
+  var entries = [];
+
+  for (var i = rows.length - 1; i >= 1 && entries.length < limit; i--) {
+    var actor = String(rows[i][1]).trim();
+    var act   = String(rows[i][3]).trim();
+
+    if (admin.role !== 'super_admin' && actor !== admin.userId) continue;
+    if (actionFilter && act !== actionFilter) continue;
+
+    entries.push({
+      timestamp:     formatCellIso_(rows[i][0]),
+      actorUsername: actor,
+      actorRole:     String(rows[i][2]),
+      action:        act,
+      targetCode:    String(rows[i][4]),
+      details:       String(rows[i][5])
+    });
+  }
+
+  return { success: true, total: entries.length, auditLog: entries };
+}
+
+// ============================================================================
+// 5. SECURITY, SESSION & AUDIT HELPERS
+// ============================================================================
+
+function hashPasswordSalted_(password) {
+  var salt   = Utilities.getUuid().replace(/-/g, '');
+  var digest = sha256Hex_(salt + ':' + password);
+  return salt + ':' + digest;
+}
+
+function verifyPasswordSalted_(password, storedValue) {
+  var stored = String(storedValue || '').trim();
+  if (!stored) return false;
+
+  // 1. Standard Salted hash format: salt:hash
+  var parts = stored.split(':');
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    var salt = parts[0];
+    var expectedHash = parts[1];
+    var actualHash = sha256Hex_(salt + ':' + password);
+    if (constantTimeEqual_(actualHash, expectedHash)) return true;
+  }
+
+  // 2. Direct SHA-256 hex fallback
+  var plainHash = sha256Hex_(password);
+  if (constantTimeEqual_(plainHash, stored.toLowerCase())) return true;
+
+  // 3. Plaintext fallback (if entered directly in Sheet without hashing)
+  if (password === stored) return true;
+
+  return false;
+}
+
+function sha256Hex_(input) {
+  var raw = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    input,
+    Utilities.Charset.UTF_8
+  );
+  var hex = '';
+  for (var i = 0; i < raw.length; i++) {
+    var b = raw[i];
+    if (b < 0) b += 256;
+    var s = b.toString(16);
+    if (s.length === 1) s = '0' + s;
+    hex += s;
+  }
+  return hex;
+}
+
+function constantTimeEqual_(a, b) {
+  if (a.length !== b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function createSession_(userId, role, assignedDistrict) {
+  var ss        = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet     = ss.getSheetByName(TABS.SESSIONS);
+  var token     = Utilities.getUuid() + '-' + Utilities.getUuid().slice(0, 8);
+  var now       = new Date();
+  var expiresAt = new Date(now.getTime() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000);
+
+  sheet.appendRow([
+    token,
+    userId,
+    role,
+    assignedDistrict || '',
+    expiresAt.toISOString(),
+    now.toISOString()
+  ]);
+
+  return token;
+}
+
+function validateSession_(token, allowedRoles) {
+  if (!token) return null;
+  var cleanToken = String(token).trim();
+  var ss         = SpreadsheetApp.getActiveSpreadsheet();
+  var rows       = ss.getSheetByName(TABS.SESSIONS).getDataRange().getValues();
+  var nowMs      = Date.now();
+
+  for (var i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][0]).trim() === cleanToken) {
+      var expMs = new Date(rows[i][4]).getTime();
+      if (isNaN(expMs) || nowMs > expMs) {
+        return null;
+      }
+      var role = String(rows[i][2]).trim().toLowerCase();
+      if (allowedRoles && allowedRoles.indexOf(role) === -1) {
+        return null;
+      }
+      return {
+        token: cleanToken,
+        userId: String(rows[i][1]).trim(),
+        role: role,
+        assignedDistrict: String(rows[i][3] || '').trim()
+      };
+    }
+  }
+  return null;
+}
+
+function requireAdmin_(token) {
+  return validateSession_(token, ['super_admin', 'district_admin']);
+}
+
+function canAdminAccessDistrict_(admin, district) {
+  if (admin.role === 'super_admin') return true;
+  if (!admin.assignedDistrict) return false;
+  return String(district || '').trim().toLowerCase() === admin.assignedDistrict.toLowerCase();
+}
+
+function appendAuditLog_(actorUsername, actorRole, action, targetCode, details) {
+  try {
+    var ss    = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(TABS.AUDIT_LOG);
+    if (!sheet) return;
+    sheet.appendRow([
+      new Date().toISOString(),
+      actorUsername || 'unknown',
+      actorRole || '',
+      action || '',
+      targetCode || '',
+      details || ''
+    ]);
+  } catch (e) {
+    Logger.log('AuditLog write warning: ' + e);
+  }
+}
+
+// ============================================================================
+// 6. DATA & UTILITY HELPERS
+// ============================================================================
+
+function initTab_(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  } else if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  } else {
+    // Non-destructive column header upgrade: append any missing columns at the right end
+    var lastCol = Math.max(1, sheet.getLastColumn());
+    var existingHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+      return String(h || '').trim();
+    });
+    var nextCol = lastCol + 1;
+    headers.forEach(function (h) {
+      if (existingHeaders.indexOf(h) === -1) {
+        sheet.getRange(1, nextCol).setValue(h).setFontWeight('bold');
+        existingHeaders.push(h);
+        nextCol++;
+      }
+    });
+  }
+}
+
+function getColumnValuesSet_(sheet, colIndex) {
+  var set  = {};
+  var data = sheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    var key = String(data[i][colIndex] || '').trim();
+    if (key) set[key] = true;
+  }
+  return set;
+}
+
+function getOrCreateBackupFolder_(folderName) {
+  var folders = DriveApp.getFoldersByName(folderName);
+  if (folders.hasNext()) {
+    return folders.next();
+  }
+  return DriveApp.createFolder(folderName);
+}
+
+function findPersonByCode_(code) {
+  var ss     = SpreadsheetApp.getActiveSpreadsheet();
+  var rows   = ss.getSheetByName(TABS.PEOPLE).getDataRange().getValues();
+  var target = String(code || '').trim();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === target) {
+      return rowToPerson_(rows[i]);
+    }
+  }
+  return null;
+}
+
+function rowToPerson_(row) {
+  var details = safeParseJson_(row[11]);
+  var partyMember = sanitizeText_(row[15]) || sanitizeText_(details.politicalPartyMember);
+  var partyName   = sanitizeText_(row[16]) || sanitizeText_(details.politicalPartyName);
+  return {
+    code:                 String(row[0] || '').trim(),
+    type:                 String(row[1] || '').trim(),
+    status:               String(row[2] || '').trim(),
+    name:                 String(row[3] || '').trim(),
+    phone:                normalizePhone_(row[4]),
+    email:                String(row[5] || '').trim(),
+    district:             String(row[6] || '').trim(),
+    constituency:         String(row[7] || '').trim(),
+    block:                String(row[8] || '').trim(),
+    panchayat:            String(row[9] || '').trim(),
+    village:              String(row[10] || '').trim(),
+    details:              details,
+    photo:                (details || {}).photo || '',
+    adminNotes:           String(row[12] || '').trim(),
+    joinDate:             formatCellIso_(row[13]),
+    updatedAt:            formatCellIso_(row[14]),
+    politicalPartyMember: partyMember,
+    politicalPartyName:   partyName
+  };
+}
+
+function getRoleTargetsConfig_() {
+  var result = {};
+  Object.keys(DEFAULT_ROLE_TARGETS).forEach(function (k) {
+    var d = DEFAULT_ROLE_TARGETS[k];
+    result[k] = {
+      membersAdded: d.membersAdded,
+      socialWork:   d.socialWork,
+      meetings:     d.meetings
+    };
+  });
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(TABS.SETTINGS);
+    if (!sheet) return result;
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === 'roleTargetsJSON') {
+        var parsed = safeParseJson_(rows[i][1]);
+        if (parsed && typeof parsed === 'object') {
+          Object.keys(parsed).forEach(function (roleCode) {
+            if (parsed[roleCode] && typeof parsed[roleCode] === 'object') {
+              result[roleCode] = {
+                membersAdded: Math.max(0, parseInt(parsed[roleCode].membersAdded, 10) || 0),
+                socialWork:   Math.max(0, parseInt(parsed[roleCode].socialWork, 10) || 0),
+                meetings:     Math.max(0, parseInt(parsed[roleCode].meetings, 10) || 0)
+              };
+            }
+          });
+        }
+        break;
+      }
+    }
+  } catch (e) {
+    Logger.log('getRoleTargetsConfig_ fallback warning: ' + e);
+  }
+  return result;
+}
+
+function normalizeWorkCategory_(rawCat, activityText) {
+  var c = sanitizeText_(rawCat);
+  if (VALID_WORK_CATEGORIES.indexOf(c) !== -1) {
+    return c;
+  }
+  var lower = (c + ' ' + sanitizeText_(activityText)).toLowerCase();
+  if (lower.indexOf('member') !== -1 || lower.indexOf('onboard') !== -1 || lower.indexOf('recruit') !== -1 || lower.indexOf('outreach') !== -1) {
+    return 'membersAdded';
+  }
+  if (lower.indexOf('meeting') !== -1 || lower.indexOf('assembly') !== -1 || lower.indexOf('town hall') !== -1) {
+    return 'meetings';
+  }
+  return 'socialWork';
+}
+
+function getMonthlyWorkProgressMap_(ss, monthPrefix) {
+  var map = {};
+  var workSheet = ss.getSheetByName(TABS.WORK_LOGS);
+  if (!workSheet) return map;
+  var rows = workSheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var code = String(rows[i][1] || '').trim();
+    if (!code) continue;
+    var dateStr = formatCellDate_(rows[i][3]);
+    var loggedIso = formatCellIso_(rows[i][9]);
+    var logMonth = (dateStr && dateStr.length >= 7) ? dateStr.slice(0, 7) : (loggedIso ? loggedIso.slice(0, 7) : '');
+    if (logMonth !== monthPrefix) continue;
+
+    if (!map[code]) {
+      map[code] = { membersAdded: 0, socialWork: 0, meetings: 0, totalLogs: 0 };
+    }
+    var cat = normalizeWorkCategory_(rows[i][10], rows[i][5]);
+    var cnt = Math.max(1, parseInt(rows[i][11], 10) || 1);
+    map[code][cat] = (map[code][cat] || 0) + cnt;
+    map[code].totalLogs++;
+  }
+  return map;
+}
+
+function safeParseJson_(str) {
+  try {
+    return str ? JSON.parse(String(str)) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function normalizePhone_(val) {
+  return String(val || '').replace(/\D/g, '').slice(-10);
+}
+
+function sanitizeText_(val) {
+  return String(val === undefined || val === null ? '' : val).trim();
+}
+
+function formatCellIso_(val) {
+  if (!val) return '';
+  if (val instanceof Date) return val.toISOString();
+  return String(val);
+}
+
+function formatCellDate_(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return String(val);
+}
+
+function csvEscape_(val) {
+  var s = String(val === undefined || val === null ? '' : val);
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = "'" + s;
+  }
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+
+function jsonResponse_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ============================================================================
+// 6. REUSABLE ADMIN CREDENTIAL MANAGEMENT HELPER
+// ============================================================================
+
+/**
+ * Helper function to set or update Admin Login ID and Password in your Google Sheet.
+ * 
+ * Instructions:
+ * 1. Replace the placeholder values for NEW_ADMIN_ID and NEW_ADMIN_PASSWORD below.
+ * 2. In Google Apps Script editor, select 'updateAdminCredentials' from the function dropdown.
+ * 3. Click 'Run' (and grant authorization if prompted). Check 'Execution log' for confirmation.
+ */
+function updateAdminCredentials() {
+  const NEW_ADMIN_ID = "REPLACE_WITH_ADMIN_ID";
+  const NEW_ADMIN_PASSWORD = "REPLACE_WITH_NEW_PASSWORD";
+  const ADMIN_NAME = "Admin";
+
+  // Safety checks: ensure placeholder values have been replaced
+  if (!NEW_ADMIN_ID || NEW_ADMIN_ID === "REPLACE_WITH_ADMIN_ID" || NEW_ADMIN_ID.trim().length === 0) {
+    throw new Error('Please replace "REPLACE_WITH_ADMIN_ID" with your desired Admin Login ID / Username.');
+  }
+  if (!NEW_ADMIN_PASSWORD || NEW_ADMIN_PASSWORD === "REPLACE_WITH_NEW_PASSWORD" || NEW_ADMIN_PASSWORD.length < 6) {
+    throw new Error('Please replace "REPLACE_WITH_NEW_PASSWORD" with a secure password (minimum 6 characters).');
+  }
+
+  var cleanAdminId = NEW_ADMIN_ID.trim();
+  var cleanPassword = String(NEW_ADMIN_PASSWORD);
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var adminSheet = ss.getSheetByName(TABS.ADMIN_USERS);
+  if (!adminSheet) {
+    setupSheets();
+    adminSheet = ss.getSheetByName(TABS.ADMIN_USERS);
+  }
+
+  // Compute exact salted SHA-256 hash using the existing backend security logic
+  var passwordHash = hashPasswordSalted_(cleanPassword);
+  var data = adminSheet.getDataRange().getValues();
+  var adminRowIndex = -1;
+
+  // Search for an existing admin row (match by new ID or update first super_admin row)
+  for (var i = 1; i < data.length; i++) {
+    var existingUser = String(data[i][0] || '').trim();
+    if (existingUser.toLowerCase() === cleanAdminId.toLowerCase()) {
+      adminRowIndex = i + 1; // 1-indexed row in Google Sheets
+      break;
+    }
+  }
+
+  // If exact match not found, but an admin row exists, update the first admin row
+  if (adminRowIndex === -1 && data.length > 1) {
+    adminRowIndex = 2; // Update first admin row (row 2)
+  }
+
+  if (adminRowIndex > 0) {
+    // Update existing row: Column 1 = username, Column 2 = passwordHash, Column 3 = role, Column 4 = assignedDistrict
+    adminSheet.getRange(adminRowIndex, 1).setValue(cleanAdminId);
+    adminSheet.getRange(adminRowIndex, 2).setValue(passwordHash);
+    adminSheet.getRange(adminRowIndex, 3).setValue('super_admin');
+    adminSheet.getRange(adminRowIndex, 4).setValue(''); // empty = all districts
+    Logger.log('SUCCESS: Updated existing Admin user at row ' + adminRowIndex + ' in sheet "' + TABS.ADMIN_USERS + '".');
+  } else {
+    // Append new admin row
+    adminSheet.appendRow([
+      cleanAdminId,
+      passwordHash,
+      'super_admin',
+      '' // empty = all districts
+    ]);
+    Logger.log('SUCCESS: Appended new Admin user in sheet "' + TABS.ADMIN_USERS + '".');
+  }
+
+  // Record action in AuditLog
+  try {
+    appendAuditLog_(
+      cleanAdminId,
+      'super_admin',
+      'updateAdminCredentials',
+      cleanAdminId,
+      'Admin credentials set/updated via Apps Script helper function (' + ADMIN_NAME + ')'
+    );
+  } catch (auditErr) {
+    Logger.log('Audit log notice: ' + auditErr.message);
+  }
+
+  Logger.log('====================================================');
+  Logger.log('ADMIN CREDENTIALS CONFIGURED SUCCESSFULLY');
+  Logger.log('Admin ID / Username : ' + cleanAdminId);
+  Logger.log('Password Hash       : ' + passwordHash.slice(0, 16) + '... (Salted SHA-256)');
+  Logger.log('Role                : super_admin (Full Access)');
+  Logger.log('Sheet Tab           : ' + TABS.ADMIN_USERS);
+  Logger.log('====================================================');
+}
+

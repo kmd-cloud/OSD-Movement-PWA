@@ -150,7 +150,7 @@
     "OSD-PM": {
       "title": "Primary Member",
       "odiaTitle": "ପ୍ରାଥମିକ ସଦସ୍ୟ",
-      "desc": "Civic advocacy supporter, regional resolution participant.",
+      "desc": "Core registered citizen member & civic advocate.",
       "badge": "Digital ID Card",
       "access": "Open Access",
       "commitment": "Monthly participation",
@@ -168,44 +168,44 @@
       "whoSuits": "Grassroots community organizers, youth & professionals able to commit 4+ hours monthly."
     },
     "OSD-COORD": {
-      "title": "Local Coordinator",
-      "odiaTitle": "ଆଞ୍ଚଳିକ ସଂଯୋଜକ",
-      "desc": "Direct Block & Ward level volunteer mobilization leader.",
-      "badge": "Leadership Circle",
-      "access": "Leadership",
+      "title": "Field Coordinator",
+      "odiaTitle": "କ୍ଷେତ୍ର ସଂଯୋଜକ",
+      "desc": "Grassroots outreach, rallies & Ward/GP/Block volunteer mobilization.",
+      "badge": "On-Ground Mobilizer",
+      "access": "Field Leadership",
       "commitment": "8+ hrs/month",
-      "whatYouDo": "Leading block and ward volunteers, organizing local meetings, and routing citizen grievances.",
-      "whoSuits": "Respected local organizers with team-building ability and strong grassroots presence."
+      "whatYouDo": "Grassroots outreach, civic rallies, Ward/GP/Block volunteer mobilization, local meetings, and citizen grievance routing.",
+      "whoSuits": "Dedicated grassroots organizers, youth leaders, and social workers active at Ward, Gram Panchayat, or Block level."
     },
     "OSD-LDR": {
-      "title": "Committee / Leadership Aspirant",
-      "odiaTitle": "ନେତୃତ୍ୱ ଆକାଂକ୍ଷୀ",
-      "desc": "Strategic planning, campaign design & inter-district sync.",
-      "badge": "State Steering",
+      "title": "Leadership / Committee",
+      "odiaTitle": "ନେତୃତ୍ୱ / କମିଟି",
+      "desc": "District/multi-block planning, campaigns & team oversight.",
+      "badge": "District & State Planning",
       "access": "State Steering",
       "commitment": "12+ hrs/month",
-      "whatYouDo": "Developing district action plans, training block coordinators, and policy research.",
+      "whatYouDo": "District and multi-block action planning, campaign execution, training field coordinators, and team oversight.",
       "whoSuits": "Emerging civic leaders and dedicated defenders with proven mobilization track records."
     },
     "OSD-SUP": {
       "title": "Supporter",
       "odiaTitle": "ସମର୍ଥକ",
-      "desc": "Digital amplifier, media evangelist & philanthropic advocate.",
-      "badge": "Digital Hub",
+      "desc": "Digital/media amplification & philanthropic backing.",
+      "badge": "Digital & Patron Support",
       "access": "Digital Support",
-      "commitment": "Online contribution",
-      "whatYouDo": "Amplifying movement messages on social channels, fact-checking, and digital advocacy.",
-      "whoSuits": "Students, digital creators, and Odia diaspora supporters wanting to lend digital strength."
+      "commitment": "Online / Advisory contribution",
+      "whatYouDo": "Amplifying movement messages on social media, fact-checking, digital advocacy, and supporting community drives.",
+      "whoSuits": "Students, digital creators, well-wishers, and Odia diaspora supporters wanting to lend strength."
     },
     "OSD-FC": {
       "title": "Founding Circle",
       "odiaTitle": "ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ",
       "desc": "Civic patron, initial guarantor & ideological archivist.",
-      "badge": "Honor Guard",
+      "badge": "Invitation Only",
       "access": "Executive Council",
       "commitment": "Governing counsel",
       "whatYouDo": "Steering the movement's founding values, preserving history, and ethics oversight.",
-      "whoSuits": "Pioneering figures, community elders, and foundational supporters of the movement."
+      "whoSuits": "By invitation and administrative appointment only."
     },
     "OSD-PE": {
       "title": "Professional Expert",
@@ -231,7 +231,7 @@
   "registration": {
     "stepTitle": "Step 1 of 2: Select Your Civic Calling",
     "stepOdia": "ଭୂମିକା ଚୟନ କରନ୍ତୁ",
-    "stepSubtitle": "Choose 1 Tier • 8 Public Roles + 1 Invitation Tier",
+    "stepSubtitle": "Choose 1 Tier • 5 Open Roles + 2 Invitation Tiers",
     "voluntaryNoticeTitle": "Voluntary Civic Service Notice",
     "voluntaryNoticeOfficialBadge": "Official",
     "voluntaryNoticeBody": "Membership in OSD Connect is strictly honorary, non-remunerative, and dedicated to the self-respect and holistic upliftment of Odisha. It offers no political candidacy, municipal ticket, or governmental office.",
@@ -314,7 +314,14 @@
     "formLockedSub": "One Citizen • One Role Protocol",
     "formLockedDesc": "You have already registered for an official OSD role. One citizen may only submit one application. Role changes and form re-submissions are restricted while your application is under administrative review or active.",
     "viewDashboardBtn": "Go to Member Dashboard",
-    "lockedRoleLabel": "Registered Role:"
+    "lockedRoleLabel": "Registered Role:",
+    "politicalPartyLabel": "Are you currently associated with or holding membership in any political party? *",
+    "politicalPartySelectDefault": "Select Yes / No (ହଁ / ନାହିଁ ବାଛନ୍ତୁ)",
+    "politicalPartyNo": "No / ନାହିଁ",
+    "politicalPartyYes": "Yes / ହଁ",
+    "politicalPartyNameLabel": "Which political party? (Enter Party Name) *",
+    "politicalPartyNamePlaceholder": "Enter the full name of the political party...",
+    "politicalPartyNote": "Required for civic movement compliance & ECI registration eligibility tracking."
   },
   "dashboard": {
     "title": "Member Portal & Digital ID",
@@ -387,7 +394,14 @@
     "joinTelegram": "Join Telegram Channel",
     "registeredPhoneLabel": "Registered Mobile:",
     "copyPhoneBtn": "Copy Mobile Number",
-    "phoneCopiedNotice": "Copied!"
+    "phoneCopiedNotice": "Copied!",
+    "monthlyTargetsHeading": "Monthly Civic Activity Targets",
+    "monthlyTargetsSub": "Current Month Progress Based on Your Assigned Role",
+    "membersAddedLabel": "Members Added",
+    "socialWorkLabel": "Social Work / Civic Drives",
+    "meetingsLabel": "Meetings Conducted",
+    "targetMetBadge": "Target Achieved",
+    "politicalPartyBadge": "Political Party Affiliation:"
   },
   "idCard": {
     "orgTitle": "OSD Connect",
@@ -420,7 +434,14 @@
     "notesPlaceholder": "Number of attendees, outcomes, follow-up actions...",
     "submitBtn": "Submit Work Log Entry",
     "historyHeading": "My Logged Grassroots History",
-    "noLogsYet": "No work activities logged yet. Record your first civic contribution above!"
+    "noLogsYet": "No work activities logged yet. Record your first civic contribution above!",
+    "categoryLabel": "Activity Category (Target Metric) *",
+    "catSocialWork": "Social Work / Civic Drive",
+    "catMeetings": "Meeting Conducted",
+    "catMembersAdded": "Member Onboarding / Outreach",
+    "countLabel": "Count / Number Completed *",
+    "countHelper": "Number of members added, meetings held, or civic drives completed.",
+    "monthlyTargetsTitle": "Monthly Target Progress"
   },
   "admin": {
     "heading": "State Oversight Portal",
@@ -467,7 +488,18 @@
     "restrictedBadge": "Restricted • Administrative Access Only",
     "restrictedTag": "Admin Only",
     "restrictedNotice": "Notice: This portal is strictly restricted to designated State Coordinators and Council Administrators. Unauthorized access is monitored and logged.",
-    "restrictedNav": "Admin (Restricted)"
+    "restrictedNav": "Admin (Restricted)",
+    "eciTrackerTitle": "ECI Registration Eligibility Tracker",
+    "eciEligibleCountLabel": "ECI-Eligible Founding Members (No Other Party)",
+    "eciEligibleBadge": "ECI Eligible — No Party",
+    "partyBadgePrefix": "Party:",
+    "eciNotSpecified": "Party Status: Not Declared",
+    "filterEciEligible": "ECI Eligible",
+    "targetsConfigHeading": "Role Monthly Targets Configuration",
+    "targetsConfigSub": "Customize monthly goals (Members Added, Social Work, Meetings) per role.",
+    "targetsSaveBtn": "Save Role Targets",
+    "targetsResetBtn": "Reset Defaults",
+    "memberTargetsHeading": "Member Monthly Target Progress"
   },
   "alerts": {
     "fillRequired": "Please fill in all required fields.",
@@ -503,7 +535,11 @@
     "phoneCopied": "Registered mobile number copied to clipboard!",
     "photoInvalidFormat": "Please select a valid image file (JPG, PNG, WebP).",
     "photoProcessing": "Processing and compressing photo...",
-    "photoTooLarge": "Selected photo is too large. Please select a photo under 25MB."
+    "photoTooLarge": "Selected photo is too large. Please select a photo under 25MB.",
+    "partySelectionRequired": "Please select whether you are currently associated with any political party.",
+    "partyNameRequired": "Please enter the name of the political party.",
+    "targetsSavedSuccess": "Monthly role targets saved to Google Sheets!",
+    "targetsSaveFailed": "Failed to save monthly role targets."
   },
   "header": {
     "logoutBtn": "Log Out",
