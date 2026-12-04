@@ -838,7 +838,7 @@ function drawDigitalIdCard(member, memberPhoto = '') {
 
     ctx.fillStyle = '#FFFDF8';
     ctx.font = 'bold 22px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText((member.name || 'Member Name').toUpperCase(), 168, 162);
+    ctx.fillText((member.name || 'Member Name').toUpperCase(), 168, 162, 590);
 
     // Role Badge Pill
     const roleMap = {
@@ -858,7 +858,7 @@ function drawDigitalIdCard(member, memberPhoto = '') {
     ctx.fillRect(168, 174, 380, 26);
     ctx.fillStyle = '#E8A33D';
     ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(roleText, 178, 191);
+    ctx.fillText(roleText, 178, 191, 360);
 
     // 2-Column Info Grid
     ctx.fillStyle = 'rgba(250, 246, 238, 0.7)';
@@ -868,9 +868,9 @@ function drawDigitalIdCard(member, memberPhoto = '') {
 
     ctx.fillStyle = '#FFFDF8';
     ctx.font = 'bold 14px monospace';
-    ctx.fillText(member.code || 'OSD-VOL-00000', 168, 240);
+    ctx.fillText(member.code || 'OSD-PM-00002', 168, 240, 182);
     ctx.font = 'bold 13px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(member.district || 'Odisha', 360, 240);
+    ctx.fillText(member.district || 'Odisha', 360, 240, 404);
 
     ctx.fillStyle = 'rgba(250, 246, 238, 0.7)';
     ctx.font = '500 11px "Plus Jakarta Sans", sans-serif';
@@ -880,8 +880,8 @@ function drawDigitalIdCard(member, memberPhoto = '') {
     ctx.fillStyle = '#FFFDF8';
     ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
     const phoneDisplay = isExecutive ? '[PRIVACY PROTECTED]' : (member.phone ? '+91 ' + member.phone : 'Protected');
-    ctx.fillText(phoneDisplay, 168, 280);
-    ctx.fillText(member.constituency || 'Odisha Central', 360, 280);
+    ctx.fillText(phoneDisplay, 168, 280, 182);
+    ctx.fillText(member.constituency || 'Odisha Central', 360, 280, 404);
 
     // Dates & Validity
     const joinDateObj = member.joinDate ? new Date(member.joinDate) : new Date();
@@ -1096,7 +1096,7 @@ function drawRecognitionCertificate(member) {
 
     ctx.fillStyle = '#3F4947';
     ctx.font = '500 15px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('District: ' + (member.district || 'Odisha') + ' • ID: ' + (member.code || 'OSD-00000'), width / 2, 452);
+    ctx.fillText('District: ' + (member.district || 'Odisha') + ' • ID: ' + (member.code || 'OSD-FC-00001'), width / 2, 452, 760);
 
     ctx.fillStyle = '#201D1A';
     ctx.font = 'italic 15px "Plus Jakarta Sans", sans-serif';
@@ -1111,7 +1111,7 @@ function drawRecognitionCertificate(member) {
     ctx.fillStyle = '#3F4947';
     ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
     ctx.fillText('Issued: ' + dateStr, 90, 600);
-    ctx.fillText('Cert ID: OSD-HON-' + (member.code || '001'), 90, 622);
+    ctx.fillText('Cert ID: OSD-HON-' + (member.code || '001'), 90, 622, 340);
 
     // Founder Signature
     const sigImg = new Image();
@@ -4494,7 +4494,11 @@ function renderAdminEciTrackerHTML() {
   let eciApprovedCount = 0;
   let eciTotalDeclaredNo = 0;
   if (apps.length > 0) {
+    const seenCodes = new Set();
     apps.forEach(app => {
+      const codeKey = String(app && app.code || '').trim();
+      if (!codeKey || seenCodes.has(codeKey)) return;
+      seenCodes.add(codeKey);
       const p = getMemberPartyStatus(app);
       if (p.partyMember === 'No') {
         eciTotalDeclaredNo++;

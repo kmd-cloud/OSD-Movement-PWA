@@ -173,12 +173,23 @@ function setupSheets() {
   ss.getSheetByName(TABS.ACCOUNTS).getRange('A:A').setNumberFormat('@');
   ss.getSheetByName(TABS.INVITES).getRange('D:D').setNumberFormat('@');
 
-  // Seed initial sequential counters for all 9 OSD categories
+  // Seed initial sequential counters for all OSD categories with floor = 1
+  // (Reserves #00001 across every role prefix; public/invited registrations start at -00002)
   var countersSheet = ss.getSheetByName(TABS.COUNTERS);
-  var existingCounters = getColumnValuesSet_(countersSheet, 0);
+  var cRows = countersSheet.getDataRange().getValues();
+  var existingCounters = {};
+  for (var ci = 1; ci < cRows.length; ci++) {
+    var rKey = String(cRows[ci][0] || '').trim();
+    if (!rKey) continue;
+    existingCounters[rKey] = true;
+    var rVal = parseInt(cRows[ci][1], 10) || 0;
+    if (rVal < 1) {
+      countersSheet.getRange(ci + 1, 2).setValue(1);
+    }
+  }
   ALL_ROLES.forEach(function (roleCode) {
     if (!existingCounters[roleCode]) {
-      countersSheet.appendRow([roleCode, 0]);
+      countersSheet.appendRow([roleCode, 1]);
     }
   });
 
@@ -489,26 +500,30 @@ function handleRegister_(data) {
       }
     }
 
-    // Increment sequential counter atomically under ScriptLock
-    var cData = countersSheet.getDataRange().getValues();
-    var nextCount = 1;
-    var counterRow = -1;
-    for (var j = 1; j < cData.length; j++) {
-      if (String(cData[j][0]).trim() === roleType) {
-        counterRow = j + 1;
-        nextCount = (parseInt(cData[j][1], 10) || 0) + 1;
-        break;
+    // Check if this is the reserved Founding President code (FC-00001 -> OSD-FC-00001)
+    var isPresidentReservedInvite = (isInviteOnlyRole && roleType === 'OSD-FC' && inviteCode === 'FC-00001');
+    var presidentAlreadyExists = false;
+    if (isPresidentReservedInvite) {
+      var pRows = peopleSheet.getDataRange().getValues();
+      for (var pIdx = 1; pIdx < pRows.length; pIdx++) {
+        if (String(pRows[pIdx][0] || '').trim().toUpperCase() === 'OSD-FC-00001') {
+          presidentAlreadyExists = true;
+          break;
+        }
+      }
+      if (presidentAlreadyExists) {
+        return { success: false, error: 'Reserved Founding President ID (OSD-FC-00001) is already registered.' };
       }
     }
-    if (counterRow > 0) {
-      countersSheet.getRange(counterRow, 2).setValue(nextCount);
-    } else {
-      countersSheet.appendRow([roleType, nextCount]);
-    }
 
-    var paddedCount = ('00000' + nextCount).slice(-5);
-    var uniqueCode  = roleType + '-' + paddedCount;
-    var now         = new Date().toISOString();
+    var uniqueCode = isPresidentReservedInvite
+      ? 'OSD-FC-00001'
+      : nextMemberCode_(countersSheet, roleType);
+    var initialStatus = isPresidentReservedInvite ? 'Approved' : 'Pending';
+    var adminNote = isPresidentReservedInvite
+      ? 'Founding President Reserved Profile (Pre-Approved OSD-FC-00001)'
+      : 'Submitted via OSD Movement Portal (Awaiting Admin Verification)';
+    var now = new Date().toISOString();
 
     var detailsObj = {
       occupation: sanitizeText_(data.occupation),
@@ -528,7 +543,7 @@ function handleRegister_(data) {
     peopleSheet.appendRow([
       uniqueCode,
       roleType,
-      'Pending',
+      initialStatus,
       name,
       "'" + phone,
       sanitizeText_(data.email),
@@ -538,7 +553,7 @@ function handleRegister_(data) {
       sanitizeText_(data.panchayat),
       sanitizeText_(data.village),
       JSON.stringify(detailsObj),
-      'Submitted via OSD Movement Portal (Awaiting Admin Verification)',
+      adminNote,
       now,
       now,
       politicalPartyMember,
@@ -564,12 +579,12 @@ function handleRegister_(data) {
     return {
       success: true,
       code: uniqueCode,
-      status: 'Pending',
+      status: initialStatus,
       token: sessionToken,
       member: {
         code: uniqueCode,
         type: roleType,
-        status: 'Pending',
+        status: initialStatus,
         name: name,
         phone: phone,
         email: sanitizeText_(data.email),
@@ -585,7 +600,9 @@ function handleRegister_(data) {
         joinDate: now
       },
       roleTargets: getRoleTargetsConfig_(),
-      message: 'Application submitted! Your OSD code is ' + uniqueCode + '. Status: Pending admin approval.'
+      message: isPresidentReservedInvite
+        ? 'Founding President profile registered and pre-approved! Your OSD ID is ' + uniqueCode + '.'
+        : 'Application submitted! Your OSD code is ' + uniqueCode + '. Status: Pending admin approval.'
     };
   } finally {
     lock.releaseLock();
@@ -852,16 +869,18 @@ function handleGetPublicNews_() {
     }
   }
 
-  // Real aggregated movement metrics from People sheet
+  // Real aggregated movement metrics from People sheet (deduplicated by unique code)
   var peopleRows = ss.getSheetByName(TABS.PEOPLE).getDataRange().getValues();
   var totalMembers = 0;
   var approvedMembers = 0;
   var activeDistrictsSet = {};
   var activeConstituenciesSet = {};
+  var seenCodes = {};
 
   for (var j = 1; j < peopleRows.length; j++) {
     var code = String(peopleRows[j][0]).trim();
-    if (!code) continue;
+    if (!code || seenCodes[code]) continue;
+    seenCodes[code] = true;
     totalMembers++;
     var status = String(peopleRows[j][2]).trim();
     var dist   = String(peopleRows[j][6]).trim();
@@ -1223,10 +1242,12 @@ function handleAdminOrgSummary_(token) {
   };
   var districts = {};
   var activeDistrictsCount = 0;
+  var seenCodes = {};
 
   for (var i = 1; i < rows.length; i++) {
     var person = rowToPerson_(rows[i]);
-    if (!person.code) continue;
+    if (!person.code || seenCodes[person.code]) continue;
+    seenCodes[person.code] = true;
 
     var status       = person.status;
     var district     = person.district || 'Unassigned';
@@ -2098,8 +2119,128 @@ function jsonResponse_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+/**
+ * Pads sequence numbers to at least 5 digits (00001..99999) and expands
+ * cleanly to 6+ digits (100000+) without truncation once 99,999 is exceeded.
+ */
+function formatSequenceNumber_(seq) {
+  var s = String(Math.max(1, parseInt(seq, 10) || 1));
+  if (typeof s.padStart === 'function') {
+    return s.padStart(5, '0');
+  }
+  while (s.length < 5) s = '0' + s;
+  return s;
+}
+
+/**
+ * Atomically reserves #00001 (enforces minimum floor = 1) and increments the
+ * sequence counter for any role prefix so registrations start at -00002.
+ */
+function nextMemberCode_(countersSheet, roleType) {
+  var cData = countersSheet.getDataRange().getValues();
+  var currentVal = 1;
+  var counterRow = -1;
+  for (var j = 1; j < cData.length; j++) {
+    if (String(cData[j][0]).trim() === roleType) {
+      counterRow = j + 1;
+      currentVal = Math.max(1, parseInt(cData[j][1], 10) || 0);
+      break;
+    }
+  }
+  var nextCount = currentVal + 1; // Always >= 2 (-00002+)
+  if (counterRow > 0) {
+    countersSheet.getRange(counterRow, 2).setValue(nextCount);
+  } else {
+    countersSheet.appendRow([roleType, nextCount]);
+  }
+  return roleType + '-' + formatSequenceNumber_(nextCount);
+}
+
+function clearSheetDataRows_(sheet) {
+  if (!sheet) return;
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.deleteRows(2, lastRow - 1);
+  }
+}
+
 // ============================================================================
-// 6. REUSABLE ADMIN CREDENTIAL MANAGEMENT HELPER
+// 6. PRE-LAUNCH PRODUCTION RESET HELPER (Apps Script Toolbar Only)
+// ============================================================================
+
+/**
+ * Safely resets test data before production launch while reserving #00001
+ * across ALL role prefixes and creating the pre-approved Founding President invite.
+ *
+ * IMPORTANT: Run manually from the Apps Script editor toolbar ONLY.
+ * This is NEVER exposed via doGet() or doPost().
+ */
+function resetForProductionLaunch() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // 1. Ensure all tabs, headers & column formats exist
+  setupSheets();
+
+  // 2. Clear all data rows below Row 1 headers in test/operational tabs
+  //    (Preserves Row 1 headers, AdminUsers, Settings, and News)
+  var tabsToClear = [
+    TABS.PEOPLE,
+    TABS.ACCOUNTS,
+    TABS.WORK_LOGS,
+    TABS.INVITES,
+    TABS.AUDIT_LOG,
+    TABS.SESSIONS
+  ];
+  tabsToClear.forEach(function (tabName) {
+    clearSheetDataRows_(ss.getSheetByName(tabName));
+  });
+
+  // 3. Reset every role counter in Counters tab to 1 (#00001 permanently reserved;
+  //    next public/invited registration in every role gets -00002)
+  var countersSheet = ss.getSheetByName(TABS.COUNTERS);
+  clearSheetDataRows_(countersSheet);
+  ALL_ROLES.forEach(function (roleCode) {
+    countersSheet.appendRow([roleCode, 1]);
+  });
+
+  // 4. Create one clean, pre-approved Founding President invite (FC-00001 -> OSD-FC-00001)
+  var now = new Date().toISOString();
+  var invitesSheet = getOrInitInvitesSheet_(ss);
+  invitesSheet.appendRow([
+    'FC-00001',
+    'OSD-FC',
+    '',
+    '',
+    'Active',
+    now,
+    '',
+    ''
+  ]);
+
+  // 5. Log clean audit entry
+  appendAuditLog_(
+    'SYSTEM',
+    'super_admin',
+    'resetForProductionLaunch',
+    'OSD-FC-00001',
+    'Cleared test data (People, Accounts, WorkLogs, Invites, AuditLog, Sessions). ' +
+    'Reset all role counters to 1 (#00001 reserved). Seeded Founding President invite FC-00001.'
+  );
+
+  Logger.log('====================================================================');
+  Logger.log('OSD CONNECT: PRODUCTION LAUNCH RESET COMPLETE');
+  Logger.log('1) Cleared test rows in: People, Accounts, WorkLogs, Invites, AuditLog, Sessions');
+  Logger.log('2) Preserved: Row 1 headers, AdminUsers, Settings, News');
+  Logger.log('3) Reset all role counters to 1 (#00001 reserved; next registrations start at -00002)');
+  Logger.log('4) Founding President Invite Code: FC-00001 (Founding Circle OSD-FC)');
+  Logger.log('   -> Open OSD Connect -> Join -> "Have an Invitation Code?" -> Enter FC-00001');
+  Logger.log('   -> Registers single pre-approved profile as OSD-FC-00001');
+  Logger.log('      (Counts as 1 Total Member and 1 toward 115 ECI eligibility if No Other Party)');
+  Logger.log('====================================================================');
+}
+
+// ============================================================================
+// 7. REUSABLE ADMIN CREDENTIAL MANAGEMENT HELPER
 // ============================================================================
 
 /**
