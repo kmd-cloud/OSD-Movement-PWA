@@ -512,7 +512,8 @@
     "targetsResetBtn": "Reset Defaults",
     "memberTargetsHeading": "Member Monthly Target Progress",
     "inviteGenHeading": "Send Role Invitation (Founding Circle / Advisory Council)",
-    "inviteGenSub": "Generate a one-time invitation code & share directly via WhatsApp or link.",
+    "inviteGenSub": "Generate a one-time invitation code & share directly via WhatsApp or clipboard.",
+    "inviteInstructionHint": "Open OSD Connect → Join → \"Have an Invitation Code?\" and enter:",
     "inviteRoleLabel": "Invited Role Tier *",
     "inviteeNameLabel": "Invitee Name (Optional)",
     "inviteeNamePlaceholder": "e.g. Justice / Dr. / Shri...",
@@ -571,7 +572,7 @@
     "inviteInvalid": "Invalid or already used invitation code.",
     "inviteVerified": "Invitation code verified! Form unlocked.",
     "inviteCreated": "Invitation code generated successfully!",
-    "inviteCopied": "Invitation message, code & link copied!",
+    "inviteCopied": "Invitation message & code copied!",
     "inviteRevoked": "Invitation code revoked."
   },
   "header": {

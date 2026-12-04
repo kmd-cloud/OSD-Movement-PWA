@@ -102,8 +102,6 @@ const STATE = {
   registrationPhoto: ''
 };
 
-const INVITE_BASE_URL = 'https://kmd-cloud.github.io/OSD-Movement-PWA/';
-
 function escapeHtml(str) {
   return String(str === undefined || str === null ? '' : str)
     .replace(/&/g, '&amp;')
@@ -5123,10 +5121,6 @@ function handleResetRoleTargets() {
 // Admin Console: Invitation Generator, WhatsApp Share & Revocation
 // ============================================================================
 
-function getInviteLinkUrl(inviteCode) {
-  return INVITE_BASE_URL + '?invite=' + encodeURIComponent(String(inviteCode || '').trim().toUpperCase());
-}
-
 function getInviteRoleTitles(roleCode) {
   if (roleCode === 'OSD-AC') {
     return { en: 'Advisory Council (OSD-AC)', or: 'ଉପଦେଷ୍ଟା ପରିଷଦ (OSD-AC)' };
@@ -5137,14 +5131,17 @@ function getInviteRoleTitles(roleCode) {
 function buildInviteMessageText(inv) {
   const code = String(inv.inviteCode || '').trim().toUpperCase();
   const roleTitles = getInviteRoleTitles(inv.roleCode);
-  const link = getInviteLinkUrl(code);
   const greetingName = inv.inviteeName ? (' ' + inv.inviteeName) : '';
   return (
     `Namaskar${greetingName},\n\n` +
-    `You are cordially invited to join Odisha Swabhiman Defender (OSD Connect) as a respected member of the ${roleTitles.en} | ${roleTitles.or}.\n\n` +
-    `One-Time Invitation Code: ${code}\n` +
-    `Direct Registration Link:\n${link}\n\n` +
-    `ନମସ୍କାର${greetingName}, ଆପଣଙ୍କୁ ଓଡ଼ିଶା ସ୍ୱାଭିମାନ ଡିଫେଣ୍ଡର (OSD Connect) ର ${roleTitles.or} ଭୂମିକାରେ ଯୋଗଦେବା ପାଇଁ ସାଦର ନିମନ୍ତ୍ରଣ। ଉପରୋକ୍ତ ଲିଙ୍କ୍ କିମ୍ବା କୋଡ୍ (${code}) ବ୍ୟବହାର କରି ପଞ୍ଜୀକରଣ କରନ୍ତୁ।\n\n` +
+    `You are cordially invited to join Odisha Swabhiman Defender (OSD) through the OSD Connect app as a respected member of the ${roleTitles.en} | ${roleTitles.or}.\n\n` +
+    `One-Time Invitation Code: ${code}\n\n` +
+    `How to Join:\n` +
+    `1. Open OSD Connect\n` +
+    `2. Tap Join -> "Have an Invitation Code?"\n` +
+    `3. Enter code ${code} to unlock your registration form.\n\n` +
+    `ନମସ୍କାର${greetingName},\n` +
+    `ଆପଣଙ୍କୁ ଓଡ଼ିଶା ସ୍ୱାଭିମାନ ଡିଫେଣ୍ଡର (OSD) ର ${roleTitles.or} ଭୂମିକାରେ ଯୋଗଦେବା ପାଇଁ ସାଦର ନିମନ୍ତ୍ରଣ। OSD Connect ଆପ୍ ଖୋଲନ୍ତୁ -> Join -> "Have an Invitation Code?" ରେ ଟ୍ୟାପ୍ କରି ଏହି କୋଡ୍ (${code}) ଦିଅନ୍ତୁ।\n\n` +
     `Ama Swabhiman, Ama Adhikar | OSD Central Secretariat`
   );
 }
@@ -5162,7 +5159,7 @@ function copyInviteDetails(inviteCode) {
   const text = buildInviteMessageText(inv);
   if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(() => {
-      showToast(t('alerts.inviteCopied', 'Invitation message, code & link copied!'), 'success');
+      showToast(t('alerts.inviteCopied', 'Invitation message & code copied!'), 'success');
     }).catch(() => {
       fallbackCopyText(text);
     });
@@ -5186,24 +5183,26 @@ function shareInviteWhatsApp(inviteCode) {
 }
 
 function renderInviteShareControlsHTML(inv) {
-  const link = getInviteLinkUrl(inv.inviteCode);
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
   return `
     <div class="bg-[#FFFDF8] p-2.5 rounded-lg border border-[#0E5C56]/30 space-y-2">
       <div class="flex items-center justify-between gap-2">
         <span class="font-mono text-sm font-extrabold text-[#00433E] tracking-wider">${escapeHtml(inv.inviteCode)}</span>
         <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFDDB5] text-[#714800]">${escapeHtml(inv.roleCode)}</span>
       </div>
-      <div class="text-[10px] text-[#3F4947] break-all bg-[#FAF2ED] px-2 py-1 rounded border border-[#E2DAC8] font-mono">
-        ${escapeHtml(link)}
+      <div class="text-[10.5px] text-[#3F4947] bg-[#FAF2ED] px-2.5 py-1.5 rounded border border-[#E2DAC8] leading-snug">
+        ${admTr.inviteInstructionHint || 'Open OSD Connect → Join → "Have an Invitation Code?" and enter:'}
+        <strong class="font-mono text-[#00433E] ml-1">${escapeHtml(inv.inviteCode)}</strong>
       </div>
       <div class="grid grid-cols-2 gap-1.5">
         <button type="button" onclick="copyInviteDetails('${escapeHtml(inv.inviteCode)}')" class="py-1.5 px-2 rounded-lg bg-[#FAF2ED] hover:bg-[#EEE7E1] text-[#00433E] border border-[#E2DAC8] font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition-all">
           <span class="material-symbols-outlined text-[14px]">content_copy</span>
-          <span>${t('admin.copyInviteBtn', 'Copy Invite')}</span>
+          <span>${admTr.copyInviteBtn || 'Copy Invite'}</span>
         </button>
         <button type="button" onclick="shareInviteWhatsApp('${escapeHtml(inv.inviteCode)}')" class="py-1.5 px-2 rounded-lg bg-[#25D366] hover:bg-[#1EBE5D] text-white font-bold text-[11px] flex items-center justify-center gap-1 shadow-xs active:scale-95 transition-all">
           <span class="material-symbols-outlined text-[14px]">share</span>
-          <span>${t('admin.shareWhatsAppBtn', 'Share via WhatsApp')}</span>
+          <span>${admTr.shareWhatsAppBtn || 'Share via WhatsApp'}</span>
         </button>
       </div>
     </div>

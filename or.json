@@ -512,7 +512,8 @@
     "targetsResetBtn": "ଡିଫଲ୍ଟ ରିସେଟ୍",
     "memberTargetsHeading": "ସଦସ୍ୟଙ୍କ ମାସିକ ଲକ୍ଷ୍ୟ ପ୍ରଗତି",
     "inviteGenHeading": "ଭୂମିକା ନିମନ୍ତ୍ରଣ ପଠାନ୍ତୁ (ପ୍ରତିଷ୍ଠାତା ମଣ୍ଡଳୀ / ଉପଦେଷ୍ଟା ପରିଷଦ)",
-    "inviteGenSub": "ଏକକାଳୀନ ନିମନ୍ତ୍ରଣ କୋଡ୍ ସୃଷ୍ଟି କରନ୍ତୁ ଏବଂ ହ୍ୱାଟ୍ସଆପ୍ କିମ୍ବା ଲିଙ୍କ୍ ମାଧ୍ୟମରେ ପଠାନ୍ତୁ।",
+    "inviteGenSub": "ଏକକାଳୀନ ନିମନ୍ତ୍ରଣ କୋଡ୍ ସୃଷ୍ଟି କରନ୍ତୁ ଏବଂ ହ୍ୱାଟ୍ସଆପ୍ କିମ୍ବା କ୍ଲିପବୋର୍ଡ ମାଧ୍ୟମରେ ପଠାନ୍ତୁ।",
+    "inviteInstructionHint": "OSD Connect → Join → \"Have an Invitation Code?\" ରେ ଏହି କୋଡ୍ ଦିଅନ୍ତୁ:",
     "inviteRoleLabel": "ନିମନ୍ତ୍ରିତ ଭୂମିକା *",
     "inviteeNameLabel": "ନିମନ୍ତ୍ରିତ ବ୍ୟକ୍ତିଙ୍କ ନାମ (ଇଚ୍ଛାଧୀନ)",
     "inviteeNamePlaceholder": "ଉଦାହରଣ: ଡ. / ଶ୍ରୀ...",
@@ -520,7 +521,7 @@
     "inviteePhonePlaceholder": "୧୦ ଅଙ୍କ ବିଶିଷ୍ଟ ମୋବାଇଲ୍ ନମ୍ବର",
     "generateInviteBtn": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ସୃଷ୍ଟି କରନ୍ତୁ",
     "recentInvitesHeading": "ସାମ୍ପ୍ରତିକ ନିମନ୍ତ୍ରଣ ତାଲିକା",
-    "copyInviteBtn": "କୋଡ୍ ଓ ଲିଙ୍କ୍ କପି",
+    "copyInviteBtn": "ନିମନ୍ତ୍ରଣ କପି",
     "shareWhatsAppBtn": "ହ୍ୱାଟ୍ସଆପ୍‌ରେ ପଠାନ୍ତୁ",
     "revokeInviteBtn": "ବାତିଲ (Revoke)",
     "noInvitesYet": "ଏପର୍ଯ୍ୟନ୍ତ କୌଣସି ନିମନ୍ତ୍ରଣ କୋଡ୍ ସୃଷ୍ଟି ହୋଇନାହିଁ।",
@@ -571,7 +572,7 @@
     "inviteInvalid": "ଅବୈଧ କିମ୍ବା ପୂର୍ବରୁ ବ୍ୟବହୃତ ନିମନ୍ତ୍ରଣ କୋଡ୍।",
     "inviteVerified": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ପ୍ରମାଣିତ ହେଲା! ଫର୍ମ ଖୋଲିଗଲା।",
     "inviteCreated": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ସଫଳତାର ସହ ସୃଷ୍ଟି ହେଲା!",
-    "inviteCopied": "ନିମନ୍ତ୍ରଣ ବାର୍ତ୍ତା, କୋଡ୍ ଏବଂ ଲିଙ୍କ୍ କପି ହୋଇଛି!",
+    "inviteCopied": "ନିମନ୍ତ୍ରଣ ବାର୍ତ୍ତା ଏବଂ କୋଡ୍ କପି ହୋଇଛି!",
     "inviteRevoked": "ନିମନ୍ତ୍ରଣ କୋଡ୍ ରଦ୍ଦ କରାଗଲା।"
   },
   "header": {
