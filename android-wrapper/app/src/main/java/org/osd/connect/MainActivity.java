@@ -3,6 +3,8 @@ package org.osd.connect;
 import android.Manifest;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -155,6 +157,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setupWebView() {
+        // Disable remote WebView debugging in release builds
+        boolean isDebuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        WebView.setWebContentsDebuggingEnabled(isDebuggable);
+
         WebSettings settings = mWebView.getSettings();
 
         // Core PWA & JavaScript capabilities
@@ -162,9 +168,14 @@ public class MainActivity extends AppCompatActivity {
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
 
-        // File & Content Access
-        settings.setAllowFileAccess(true);
+        // Hardened File & Content Access: disable file:// & cross-origin file access
+        // while preserving <input type="file"> URI chooser via onShowFileChooser
+        settings.setAllowFileAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setAllowContentAccess(true);
+        settings.setGeolocationEnabled(false);
+        settings.setSaveFormData(false);
 
         // Security & Mixed Content
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -181,9 +192,16 @@ public class MainActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setMediaPlaybackRequiresUserGesture(false);
 
-        // Append custom user agent identifier
+        // Append custom user agent identifier with APK versionCode for optional update checks
+        long apkVersionCode = 1;
+        try {
+            PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            apkVersionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? pInfo.getLongVersionCode()
+                : pInfo.versionCode;
+        } catch (Exception ignored) {}
         String defaultUa = settings.getUserAgentString();
-        settings.setUserAgentString(defaultUa + " OSDConnectApp/1.0");
+        settings.setUserAgentString(defaultUa + " OSDConnectApp/1.0 APKVersionCode/" + apkVersionCode);
 
         // WebChromeClient: Handles File Chooser, Progress & Alerts
         mWebView.setWebChromeClient(new WebChromeClient() {
@@ -282,7 +300,10 @@ public class MainActivity extends AppCompatActivity {
             }
 
             private boolean handleSpecialUrls(String url) {
-                if (url.startsWith("tel:") || url.startsWith("whatsapp:") || url.startsWith("mailto:") || url.startsWith("sms:")) {
+                if (url == null) return false;
+                if (url.startsWith("tel:") || url.startsWith("whatsapp:") || url.startsWith("mailto:") || url.startsWith("sms:") ||
+                    url.startsWith("https://wa.me/") || url.startsWith("https://api.whatsapp.com/") ||
+                    url.startsWith("https://whatsapp.com/channel/") || url.startsWith("https://t.me/")) {
                     try {
                         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                         startActivity(intent);

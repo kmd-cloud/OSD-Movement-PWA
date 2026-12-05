@@ -83,6 +83,13 @@ const STATE = {
     activeConstituencies: 0
   },
   publicNews: [],
+  publicCirculars: [],
+  appConfig: {
+    latestApkVersionCode: 0,
+    apkDownloadUrl: ''
+  },
+  swWaitingWorker: null,
+  swUpdateReloading: false,
   myWorkLogs: [],
   adminApplications: [],
   adminSummary: null,
@@ -1394,6 +1401,11 @@ function renderHomeScreen() {
         </div>
       </section>
 
+      <!-- Circulars & Notices Box ("ବିଜ୍ଞପ୍ତି" in Odia) -->
+      <section class="w-full" id="home-circulars-section">
+        ${renderHomeCircularsBox()}
+      </section>
+
       <!-- Public Announcements / News Feed -->
       <section class="w-full">
         <div class="flex items-center justify-between mb-2 px-1">
@@ -1599,7 +1611,284 @@ function renderHomeScreen() {
     <div id="pillar-modal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
       <div id="pillar-modal-content" class="bg-[#FFFDF8] rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-[#E8A33D] transform transition-all"></div>
     </div>
+
+    <!-- Single Circular Detail Modal -->
+    <div id="circular-detail-modal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+      <div id="circular-detail-modal-content" class="bg-[#FFFDF8] rounded-2xl p-5 max-w-md w-full shadow-2xl border border-[#0E5C56] max-h-[85vh] overflow-y-auto"></div>
+    </div>
+
+    <!-- All Circulars Modal -->
+    <div id="circulars-list-modal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+      <div id="circulars-list-modal-content" class="bg-[#FFFDF8] rounded-2xl p-5 max-w-md w-full shadow-2xl border border-[#0E5C56] max-h-[85vh] flex flex-col"></div>
+    </div>
   `;
+}
+
+function getSeenCirculars() {
+  try {
+    const raw = localStorage.getItem('osd_seen_circulars');
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function markCircularSeen(circularIds) {
+  try {
+    const ids = Array.isArray(circularIds) ? circularIds : [circularIds];
+    const seen = new Set(getSeenCirculars());
+    ids.forEach(id => {
+      if (id) seen.add(String(id));
+    });
+    localStorage.setItem('osd_seen_circulars', JSON.stringify(Array.from(seen).slice(-100)));
+  } catch (_) {}
+}
+
+function formatCircularDate(isoStr) {
+  if (!isoStr) return '';
+  try {
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return String(isoStr).slice(0, 10);
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  } catch (_) {
+    return String(isoStr).slice(0, 10);
+  }
+}
+
+function renderHomeCircularsBox() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const homeTr = tr.home || {};
+  const circulars = Array.isArray(STATE.publicCirculars) ? STATE.publicCirculars : [];
+  const seenSet = new Set(getSeenCirculars());
+  const titleText = homeTr.circularsTitle || (STATE.lang === 'or' ? 'ବିଜ୍ଞପ୍ତି' : 'Circulars & Notices');
+  const subText = homeTr.circularsSub || (STATE.lang === 'or' ? 'ସଂଗଠନର ଗୁରୁତ୍ୱପୂର୍ଣ୍ଣ ସୂଚନା ଓ ନିର୍ଦ୍ଦେଶନାମା' : 'Latest movement updates & directives');
+  const newLabel = homeTr.circularNewBadge || (STATE.lang === 'or' ? 'ନୂଆ' : 'New');
+  const urgentLabel = homeTr.circularUrgent || (STATE.lang === 'or' ? 'ଜରୁରୀ' : 'Urgent');
+  const normalLabel = homeTr.circularNormal || (STATE.lang === 'or' ? 'ସାଧାରଣ' : 'Normal');
+
+  const unseenCount = circulars.filter(c => c && c.circularId && !seenSet.has(String(c.circularId))).length;
+
+  return `
+    <div class="bg-[#FFFDF8] rounded-2xl p-3.5 shadow-sm border border-[#E2DAC8] space-y-2.5">
+      <div class="flex items-center justify-between gap-2 border-b border-[#EEE7E1] pb-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-[#00433E]/10 text-[#00433E] flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[18px]">notifications_active</span>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <h3 class="text-sm font-bold text-[#1E1B18] truncate">${escapeHtml(titleText)}</h3>
+              ${unseenCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-[#BA1A1A] text-white text-[9px] font-bold uppercase tracking-wide">${unseenCount} ${escapeHtml(newLabel)}</span>` : ''}
+            </div>
+            <p class="text-[10.5px] text-[#3F4947] truncate">${escapeHtml(subText)}</p>
+          </div>
+        </div>
+        ${circulars.length > 0 ? `
+          <button type="button" onclick="openAllCircularsModal()" class="text-[11px] font-bold text-[#00433E] hover:underline shrink-0 flex items-center gap-0.5">
+            <span>${escapeHtml(homeTr.circularsViewAll || 'View All')}</span>
+            <span class="material-symbols-outlined text-[14px]">chevron_right</span>
+          </button>
+        ` : ''}
+      </div>
+
+      ${circulars.length > 0 ? `
+        <div class="space-y-2">
+          ${circulars.slice(0, 3).map(c => {
+            const isUrgent = String(c.priority || '').toLowerCase() === 'urgent';
+            const isNew = c.circularId && !seenSet.has(String(c.circularId));
+            return `
+              <button type="button" onclick="openCircularDetailModal('${escapeHtml(c.circularId)}')" class="w-full text-left p-2.5 rounded-xl border ${isUrgent ? 'bg-[#FFDAD6]/30 border-[#BA1A1A]/35' : 'bg-[#FAF2ED] border-[#E2DAC8]'} hover:border-[#00433E]/50 transition-all space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${isUrgent ? 'bg-[#BA1A1A] text-white' : 'bg-[#0E5C56]/15 text-[#00433E]'}">
+                      ${escapeHtml(isUrgent ? urgentLabel : normalLabel)}
+                    </span>
+                    ${isNew ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#FEB64E] text-[#714800]">${escapeHtml(newLabel)}</span>` : ''}
+                  </div>
+                  <span class="text-[10px] text-[#3F4947] font-medium shrink-0">${escapeHtml(formatCircularDate(c.createdAt))}</span>
+                </div>
+                <h4 class="text-xs font-bold text-[#1E1B18] leading-snug line-clamp-1">${escapeHtml(c.title)}</h4>
+                <p class="text-[11px] text-[#3F4947] leading-snug line-clamp-2">${escapeHtml(c.message)}</p>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div class="p-3 rounded-xl bg-[#FAF2ED] border border-dashed border-[#E2DAC8] text-center">
+          <p class="text-[11px] text-[#3F4947]">${escapeHtml(homeTr.circularsEmpty || 'No circulars have been published yet.')}</p>
+        </div>
+      `}
+    </div>
+  `;
+}
+
+function openCircularDetailModal(circularId) {
+  const c = (STATE.publicCirculars || []).find(item => String(item.circularId) === String(circularId));
+  if (!c) return;
+  markCircularSeen(c.circularId);
+
+  const section = document.getElementById('home-circulars-section');
+  if (section) section.innerHTML = renderHomeCircularsBox();
+
+  const tr = STATE.translations[STATE.lang] || {};
+  const homeTr = tr.home || {};
+  const isUrgent = String(c.priority || '').toLowerCase() === 'urgent';
+  const modal = document.getElementById('circular-detail-modal');
+  const content = document.getElementById('circular-detail-modal-content');
+  if (!modal || !content) return;
+
+  content.innerHTML = `
+    <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2.5 mb-3">
+      <div class="flex items-center gap-2">
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isUrgent ? 'bg-[#BA1A1A] text-white' : 'bg-[#0E5C56] text-white'}">
+          ${escapeHtml(isUrgent ? (homeTr.circularUrgent || 'Urgent') : (homeTr.circularNormal || 'Normal'))}
+        </span>
+        <span class="text-[11px] text-[#3F4947] font-medium">${escapeHtml(formatCircularDate(c.createdAt))}</span>
+      </div>
+      <button type="button" onclick="closeCircularDetailModal()" class="w-7 h-7 rounded-full bg-[#EEE7E1] flex items-center justify-center text-[#3F4947]">
+        <span class="material-symbols-outlined text-[18px]">close</span>
+      </button>
+    </div>
+    <h3 class="text-sm font-bold text-[#1E1B18] leading-snug mb-2">${escapeHtml(c.title)}</h3>
+    <p class="text-xs text-[#3F4947] leading-relaxed whitespace-pre-line">${escapeHtml(c.message)}</p>
+    <div class="mt-4 pt-3 border-t border-[#EEE7E1] flex items-center justify-between text-[10.5px] text-[#3F4947]">
+      <span>${escapeHtml(homeTr.circularModalTitle || (STATE.lang === 'or' ? 'ବିଜ୍ଞପ୍ତି' : 'Circular Notice'))}</span>
+      <button type="button" onclick="closeCircularDetailModal()" class="px-3 py-1.5 rounded-lg bg-[#00433E] text-white font-bold text-xs">
+        ${escapeHtml(homeTr.circularCloseBtn || 'Close')}
+      </button>
+    </div>
+  `;
+  modal.classList.remove('hidden');
+}
+
+function closeCircularDetailModal() {
+  const modal = document.getElementById('circular-detail-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function openAllCircularsModal() {
+  const circulars = Array.isArray(STATE.publicCirculars) ? STATE.publicCirculars : [];
+  markCircularSeen(circulars.map(c => c.circularId));
+  const section = document.getElementById('home-circulars-section');
+  if (section) section.innerHTML = renderHomeCircularsBox();
+
+  const tr = STATE.translations[STATE.lang] || {};
+  const homeTr = tr.home || {};
+  const modal = document.getElementById('circulars-list-modal');
+  const content = document.getElementById('circulars-list-modal-content');
+  if (!modal || !content) return;
+
+  content.innerHTML = `
+    <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2.5 mb-3 shrink-0">
+      <h3 class="text-sm font-bold text-[#00433E] flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[18px]">notifications_active</span>
+        <span>${escapeHtml(homeTr.circularsTitle || (STATE.lang === 'or' ? 'ବିଜ୍ଞପ୍ତି' : 'Circulars & Notices'))}</span>
+      </h3>
+      <button type="button" onclick="closeAllCircularsModal()" class="w-7 h-7 rounded-full bg-[#EEE7E1] flex items-center justify-center text-[#3F4947]">
+        <span class="material-symbols-outlined text-[18px]">close</span>
+      </button>
+    </div>
+    <div class="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+      ${circulars.map(c => {
+        const isUrgent = String(c.priority || '').toLowerCase() === 'urgent';
+        return `
+          <div class="p-3 rounded-xl border ${isUrgent ? 'bg-[#FFDAD6]/25 border-[#BA1A1A]/35' : 'bg-[#FAF2ED] border-[#E2DAC8]'} space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[9.5px] font-bold px-1.5 py-0.5 rounded ${isUrgent ? 'bg-[#BA1A1A] text-white' : 'bg-[#0E5C56]/15 text-[#00433E]'}">
+                ${escapeHtml(isUrgent ? (homeTr.circularUrgent || 'Urgent') : (homeTr.circularNormal || 'Normal'))}
+              </span>
+              <span class="text-[10px] text-[#3F4947]">${escapeHtml(formatCircularDate(c.createdAt))}</span>
+            </div>
+            <h4 class="text-xs font-bold text-[#1E1B18]">${escapeHtml(c.title)}</h4>
+            <p class="text-[11.5px] text-[#3F4947] leading-relaxed whitespace-pre-line">${escapeHtml(c.message)}</p>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+  modal.classList.remove('hidden');
+}
+
+function closeAllCircularsModal() {
+  const modal = document.getElementById('circulars-list-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function openForgotPasswordModal() {
+  const modal = document.getElementById('forgot-password-modal');
+  if (!modal) return;
+  const loginId = document.getElementById('login-identifier')?.value.trim();
+  const resetId = document.getElementById('reset-identifier');
+  if (loginId && resetId) resetId.value = loginId;
+  toggleResetMethodFields();
+  modal.classList.remove('hidden');
+}
+
+function closeForgotPasswordModal() {
+  const modal = document.getElementById('forgot-password-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function toggleResetMethodFields() {
+  const method = document.getElementById('reset-verify-type')?.value || 'dob';
+  const dobGroup = document.getElementById('reset-dob-group');
+  const voterGroup = document.getElementById('reset-voter4-group');
+  if (dobGroup) dobGroup.classList.toggle('hidden', method !== 'dob');
+  if (voterGroup) voterGroup.classList.toggle('hidden', method !== 'voter4');
+}
+
+async function handleForgotPasswordSubmit() {
+  const identifier = document.getElementById('reset-identifier')?.value.trim();
+  const verificationType = document.getElementById('reset-verify-type')?.value || 'dob';
+  const verificationValue = verificationType === 'dob'
+    ? (document.getElementById('reset-verify-dob')?.value.trim() || '')
+    : (document.getElementById('reset-verify-voter4')?.value.trim().toUpperCase() || '');
+  const newPassword = document.getElementById('reset-new-password')?.value || '';
+  const confirmPassword = document.getElementById('reset-confirm-password')?.value || '';
+
+  if (!identifier || !verificationValue) {
+    showToast(t('alerts.fillRequired', 'Please fill in all required fields.'), 'error');
+    return;
+  }
+  if (newPassword.length < 6) {
+    showToast(t('alerts.passwordShort', 'Password must be at least 6 characters.'), 'error');
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    showToast(t('alerts.passwordsMismatch', 'Passwords do not match.'), 'error');
+    return;
+  }
+
+  const btn = document.getElementById('reset-submit-btn');
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">sync</span>';
+  }
+
+  const res = await apiCall('resetMemberPassword', {
+    identifier,
+    verificationType,
+    verificationValue,
+    newPassword
+  });
+
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+  }
+
+  if (res && res.success) {
+    showToast(t('alerts.passwordResetSuccess', 'Password reset successfully! Please log in with your new password.'), 'success');
+    const loginIdEl = document.getElementById('login-identifier');
+    if (loginIdEl) loginIdEl.value = res.code || identifier;
+    const loginPwdEl = document.getElementById('login-password');
+    if (loginPwdEl) loginPwdEl.value = '';
+    closeForgotPasswordModal();
+  } else {
+    showToast(res && res.error ? res.error : 'Verification failed. Check your details or contact Admin.', 'error');
+  }
 }
 
 function renderHomeNewsItems() {
@@ -1607,14 +1896,14 @@ function renderHomeNewsItems() {
     return STATE.publicNews.slice(0, 3).map(n => `
       <div class="bg-[#FFFDF8] p-3 rounded-xl shadow-sm border border-[#E2DAC8]">
         <div class="flex items-center justify-between text-[10px] text-[#835400] font-semibold mb-1">
-          <span>${n.category || 'Announcement'}</span>
-          <span>${n.dateEn || ''}</span>
+          <span>${escapeHtml(n.category || 'Announcement')}</span>
+          <span>${escapeHtml(n.dateEn || '')}</span>
         </div>
         <h4 class="text-xs font-bold text-[#1E1B18]">
-          ${STATE.lang === 'or' && n.titleOr ? n.titleOr : n.titleEn}
+          ${escapeHtml(STATE.lang === 'or' && n.titleOr ? n.titleOr : n.titleEn)}
         </h4>
         <p class="text-[11px] text-[#3F4947] mt-0.5 line-clamp-2">
-          ${STATE.lang === 'or' && n.bodyOr ? n.bodyOr : n.bodyEn}
+          ${escapeHtml(STATE.lang === 'or' && n.bodyOr ? n.bodyOr : n.bodyEn)}
         </p>
       </div>
     `).join('');
@@ -2223,6 +2512,19 @@ function renderApplyScreen() {
             <input id="reg-email" type="email" placeholder="${appTr.emailPlaceholder || 'citizen@example.org'}" class="w-full h-11 px-3 rounded-lg bg-[#FAF2ED] text-sm text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
           </div>
 
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs font-bold text-[#1E1B18] mb-1">${appTr.dobLabel || 'Date of Birth *'}</label>
+              <input id="reg-dob" required type="date" max="${new Date().toISOString().split('T')[0]}" class="w-full h-11 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
+              <p class="text-[9.5px] text-[#3F4947] mt-0.5 leading-tight">${appTr.dobHelper || 'Used to verify password resets.'}</p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-[#1E1B18] mb-1">${appTr.voterLast4Label || 'Voter ID Last 4'}</label>
+              <input id="reg-voter-last4" type="text" maxlength="4" oninput="this.value=this.value.replace(/[^a-zA-Z0-9]/g,'').toUpperCase()" placeholder="${appTr.voterLast4Placeholder || 'e.g. 4821'}" class="w-full h-11 px-2.5 rounded-lg bg-[#FAF2ED] text-xs font-mono tracking-wider text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
+              <p class="text-[9.5px] text-[#3F4947] mt-0.5 leading-tight">${appTr.voterLast4Helper || 'Optional EPIC last 4 digits.'}</p>
+            </div>
+          </div>
+
           <!-- Member Passport Photo Selection (Camera / Gallery) -->
           <div class="pt-2 border-t border-[#EEE7E1]">
             <div class="flex justify-between items-center mb-1">
@@ -2774,6 +3076,8 @@ async function handleRegisterSubmit() {
   const name = document.getElementById('reg-name')?.value.trim();
   const phone = document.getElementById('reg-phone')?.value.trim();
   const email = document.getElementById('reg-email')?.value.trim();
+  const dob = document.getElementById('reg-dob')?.value.trim() || '';
+  const voterLast4 = (document.getElementById('reg-voter-last4')?.value.trim() || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4);
   const district = document.getElementById('reg-district')?.value;
   const constituency = document.getElementById('reg-constituency')?.value;
 
@@ -2820,8 +3124,12 @@ async function handleRegisterSubmit() {
   const isExecutiveRole = (STATE.selectedRole === 'OSD-FC' || STATE.selectedRole === 'OSD-PE');
 
   // Validations
-  if (!name || !phone || !district || !constituency || !block || !panchayat || !password) {
+  if (!name || !phone || !dob || !district || !constituency || !block || !panchayat || !password) {
     showToast(t('alerts.fillRequired', 'Please fill in all required fields.'), 'error');
+    return;
+  }
+  if (voterLast4 && voterLast4.length !== 4) {
+    showToast(STATE.lang === 'or' ? 'ଭୋଟର ID ଶେଷ 4ଟି ଅକ୍ଷର/ସଂଖ୍ୟା ଦିଅନ୍ତୁ କିମ୍ବା ଖାଲି ଛାଡନ୍ତୁ।' : 'Enter exact 4 characters for Voter ID Last 4, or leave blank.', 'error');
     return;
   }
   if (phone.length !== 10) {
@@ -2877,6 +3185,8 @@ async function handleRegisterSubmit() {
     role: STATE.selectedRole,
     inviteCode: activeInviteCode,
     email,
+    dob,
+    voterLast4,
     district,
     constituency,
     block,
@@ -2969,7 +3279,12 @@ function renderDashboardScreen() {
           </div>
 
           <div>
-            <label class="block text-xs font-bold text-[#1E1B18] mb-1">${dashTr.passwordInput || 'Password'}</label>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-bold text-[#1E1B18]">${dashTr.passwordInput || 'Password'}</label>
+              <button type="button" onclick="openForgotPasswordModal()" class="text-[11px] font-bold text-[#00433E] hover:underline">
+                ${dashTr.forgotPasswordLink || 'Forgot Password?'}
+              </button>
+            </div>
             <input id="login-password" required type="password" placeholder="••••••••" class="w-full h-11 px-3 rounded-lg bg-[#FAF2ED] text-sm text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
           </div>
 
@@ -2985,6 +3300,54 @@ function renderDashboardScreen() {
             </button>
           </div>
         </form>
+      </div>
+
+      <!-- Self-Service Forgot / Reset Password Modal -->
+      <div id="forgot-password-modal" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm hidden flex items-center justify-center p-4">
+        <div class="bg-[#FFFDF8] rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-[#00433E] space-y-3">
+          <div class="flex items-center justify-between border-b border-[#EEE7E1] pb-2">
+            <div>
+              <h3 class="text-sm font-bold text-[#00433E]">${escapeHtml(dashTr.resetModalTitle || 'Reset Member Password')}</h3>
+              <p class="text-[10.5px] text-[#3F4947]">${escapeHtml(dashTr.resetModalSub || 'Verify your identity to set a new password.')}</p>
+            </div>
+            <button type="button" onclick="closeForgotPasswordModal()" class="w-7 h-7 rounded-full bg-[#EEE7E1] flex items-center justify-center text-[#3F4947]">
+              <span class="material-symbols-outlined text-[18px]">close</span>
+            </button>
+          </div>
+          <form onsubmit="event.preventDefault(); handleForgotPasswordSubmit();" class="space-y-2.5">
+            <div>
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(dashTr.resetIdentifierLabel || 'OSD Code or 10-Digit Mobile *')}</label>
+              <input id="reset-identifier" required type="text" placeholder="OSD-PM-00002 or 9861000000" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8] focus:bg-white focus:outline-none focus:border-[#00433E]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(dashTr.resetMethodLabel || 'Verify Using *')}</label>
+              <select id="reset-verify-type" onchange="toggleResetMethodFields()" class="w-full h-10 px-2 rounded-lg bg-[#FAF2ED] text-xs font-bold text-[#1E1B18] border border-[#E2DAC8]">
+                <option value="dob">${escapeHtml(dashTr.resetMethodDob || 'Date of Birth')}</option>
+                <option value="voter4">${escapeHtml(dashTr.resetMethodVoter4 || 'Voter ID Last 4 Digits')}</option>
+              </select>
+            </div>
+            <div id="reset-dob-group">
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(dashTr.resetDobLabel || 'Date of Birth *')}</label>
+              <input id="reset-verify-dob" type="date" max="${new Date().toISOString().split('T')[0]}" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+            </div>
+            <div id="reset-voter4-group" class="hidden">
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(dashTr.resetVoter4Label || 'Voter ID Last 4 Characters *')}</label>
+              <input id="reset-verify-voter4" type="text" maxlength="4" oninput="this.value=this.value.replace(/[^a-zA-Z0-9]/g,'').toUpperCase()" placeholder="4821" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs font-mono tracking-wider text-[#1E1B18] border border-[#E2DAC8]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(dashTr.resetNewPasswordLabel || 'New Password (min 6 chars) *')}</label>
+              <input id="reset-new-password" required type="password" minlength="6" placeholder="••••••••" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(dashTr.resetConfirmPasswordLabel || 'Confirm New Password *')}</label>
+              <input id="reset-confirm-password" required type="password" minlength="6" placeholder="••••••••" class="w-full h-10 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+            </div>
+            <button id="reset-submit-btn" type="submit" class="w-full py-2.5 bg-[#00433E] hover:bg-[#0E5C56] text-white rounded-xl font-bold text-xs shadow flex items-center justify-center gap-1.5 active:scale-95 transition-all">
+              <span class="material-symbols-outlined text-[16px]">lock_reset</span>
+              <span>${escapeHtml(dashTr.resetSubmitBtn || 'Reset Password')}</span>
+            </button>
+          </form>
+        </div>
       </div>
     `;
     return;
@@ -4250,6 +4613,11 @@ function renderAdminScreen() {
         ${renderAdminInvitesSection()}
       </div>
 
+      <!-- Publish Circulars / ବିଜ୍ଞପ୍ତି -->
+      <div id="admin-circulars-section">
+        ${renderAdminCircularSection()}
+      </div>
+
       <!-- Role Monthly Targets Configuration Card -->
       <div id="admin-role-targets-config">
         ${renderRoleTargetsConfigCard()}
@@ -4350,10 +4718,11 @@ function renderAdminScreen() {
     </div>
   `;
 
-  // Fetch admin summary, queue & invitations
+  // Fetch admin summary, queue, invitations & circulars
   fetchAdminSummary();
   fetchAdminApplications();
   fetchAdminInvites();
+  fetchCirculars();
 }
 
 // Admin Login
@@ -4791,6 +5160,28 @@ async function openApplicantDossier(code) {
         </button>
       </div>
 
+      <!-- Action 3: Admin Fallback Password Reset -->
+      <div class="bg-[#FFFDF8] p-3 rounded-lg border border-[#BA1A1A]/35 space-y-2">
+        <div class="flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[#BA1A1A] text-[16px]">lock_reset</span>
+          <label class="block font-bold text-xs text-[#93000A]">${escapeHtml(admTr.resetMemberPwdHeading || 'Reset Member Password (Fallback)')}</label>
+        </div>
+        <p class="text-[10.5px] text-[#3F4947] leading-snug">${escapeHtml(admTr.resetMemberPwdSub || 'Set or auto-generate a temporary password if the member cannot self-reset.')}</p>
+        <div class="flex gap-2">
+          <input id="modal-temp-pwd-input" type="text" placeholder="${escapeHtml(admTr.resetMemberPwdPlaceholder || 'Leave blank for random 6-char PIN')}" class="flex-1 h-9 px-2.5 rounded-lg bg-[#FAF2ED] text-xs font-mono text-[#1E1B18] border border-[#E2DAC8]">
+          <button type="button" id="dossier-reset-pwd-btn" onclick="handleAdminResetPassword('${escapeHtml(app.code)}')" class="px-3 h-9 bg-[#BA1A1A] hover:bg-[#93000A] text-white rounded-lg font-bold text-xs shadow active:scale-95 transition-all shrink-0">
+            ${escapeHtml(admTr.resetMemberPwdBtn || 'Reset Password')}
+          </button>
+        </div>
+        <div id="dossier-reset-pwd-result" class="hidden bg-[#ABEFE7]/35 border border-[#0E5C56]/40 rounded-lg p-2.5 flex items-center justify-between gap-2">
+          <div>
+            <span class="text-[10px] text-[#00433E] font-bold block">${escapeHtml(admTr.tempPwdGeneratedLabel || 'Temporary Password (Share with Member):')}</span>
+            <span id="dossier-temp-pwd-value" class="text-sm font-mono font-bold text-[#00201D] tracking-wider"></span>
+          </div>
+          <button type="button" onclick="copyTextToClipboard(document.getElementById('dossier-temp-pwd-value')?.textContent || '')" class="px-2.5 py-1 bg-[#00433E] text-white rounded text-[11px] font-bold">Copy</button>
+        </div>
+      </div>
+
       <!-- Grassroots Work History in Dossier -->
       <div class="pt-1">
         <span class="text-xs font-bold text-[#1E1B18] block mb-1">Logged Work History (${workLogs.length})</span>
@@ -4809,6 +5200,154 @@ async function openApplicantDossier(code) {
 function closeApplicantDossier() {
   const modal = document.getElementById('applicant-modal');
   if (modal) modal.classList.add('hidden');
+}
+
+function renderAdminCircularSection() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const admTr = tr.admin || {};
+  const circulars = Array.isArray(STATE.publicCirculars) ? STATE.publicCirculars : [];
+
+  return `
+    <div class="bg-[#FFFDF8] rounded-xl p-4 shadow-sm border border-[#E2DAC8] space-y-3">
+      <div class="flex items-center gap-1.5 border-b border-[#EEE7E1] pb-2">
+        <span class="material-symbols-outlined text-[#00433E] text-[18px]">notifications_active</span>
+        <h3 class="text-xs font-bold text-[#1E1B18] uppercase tracking-wide">${escapeHtml(admTr.circularPubHeading || 'Publish Circular / ବିଜ୍ଞପ୍ତି ପ୍ରକାଶ କରନ୍ତୁ')}</h3>
+      </div>
+      <form onsubmit="event.preventDefault(); handlePublishCircular();" class="space-y-2.5">
+        <div class="grid grid-cols-3 gap-2">
+          <div class="col-span-2">
+            <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(admTr.circularTitleLabel || 'Circular Title *')}</label>
+            <input id="circular-title" required type="text" placeholder="${escapeHtml(admTr.circularTitlePlaceholder || 'e.g. State Meeting Notice')}" class="w-full h-9 px-2.5 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(admTr.circularPriorityLabel || 'Priority')}</label>
+            <select id="circular-priority" class="w-full h-9 px-2 rounded-lg bg-[#FAF2ED] text-xs font-bold text-[#1E1B18] border border-[#E2DAC8]">
+              <option value="Normal">${escapeHtml(admTr.circularPriorityNormal || 'Normal')}</option>
+              <option value="Urgent">${escapeHtml(admTr.circularPriorityUrgent || 'Urgent')}</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold text-[#1E1B18] mb-0.5">${escapeHtml(admTr.circularMessageLabel || 'Circular Message *')}</label>
+          <textarea id="circular-message" required rows="2" placeholder="${escapeHtml(admTr.circularMessagePlaceholder || 'Enter clear notice details in Odia or English...')}" class="w-full p-2 rounded-lg bg-[#FAF2ED] text-xs text-[#1E1B18] border border-[#E2DAC8]"></textarea>
+        </div>
+        <button id="admin-publish-circular-btn" type="submit" class="w-full py-2.5 bg-[#00433E] hover:bg-[#0E5C56] text-white rounded-lg font-bold text-xs shadow flex items-center justify-center gap-1.5 active:scale-95 transition-all">
+          <span class="material-symbols-outlined text-[16px]">send</span>
+          <span>${escapeHtml(admTr.circularPublishBtn || 'Publish Circular')}</span>
+        </button>
+      </form>
+
+      <div class="pt-2 border-t border-[#EEE7E1] space-y-1.5">
+        <h4 class="text-[11px] font-bold text-[#3F4947]">${escapeHtml(admTr.circularRecentHeading || 'Recent Circulars')} (${circulars.length})</h4>
+        <div class="space-y-1.5 max-h-40 overflow-y-auto">
+          ${circulars.length > 0 ? circulars.slice(0, 8).map(c => `
+            <div class="p-2 rounded-lg bg-[#FAF2ED] border border-[#E2DAC8] flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[9px] font-bold px-1.5 py-0.2 rounded ${String(c.priority).toLowerCase() === 'urgent' ? 'bg-[#BA1A1A] text-white' : 'bg-[#0E5C56]/15 text-[#00433E]'}">${escapeHtml(c.priority || 'Normal')}</span>
+                  <span class="text-[11px] font-bold text-[#1E1B18] truncate">${escapeHtml(c.title)}</span>
+                </div>
+                <p class="text-[10px] text-[#3F4947] truncate">${escapeHtml(formatCircularDate(c.createdAt))}</p>
+              </div>
+              <button type="button" onclick="handleDeleteCircular('${escapeHtml(c.circularId)}')" class="px-2 py-1 rounded bg-[#FFDAD6] text-[#93000A] text-[10px] font-bold shrink-0">
+                ${escapeHtml(admTr.circularDeleteBtn || 'Delete')}
+              </button>
+            </div>
+          `).join('') : `<p class="text-[10.5px] text-[#3F4947] italic">No circulars published yet.</p>`}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function fetchCirculars() {
+  const res = await apiCall('getCirculars');
+  if (res && res.success && Array.isArray(res.circulars)) {
+    STATE.publicCirculars = res.circulars;
+    const sec = document.getElementById('admin-circulars-section');
+    if (sec) sec.innerHTML = renderAdminCircularSection();
+    const homeSec = document.getElementById('home-circulars-section');
+    if (homeSec) homeSec.innerHTML = renderHomeCircularsBox();
+  }
+}
+
+async function handlePublishCircular() {
+  const title = document.getElementById('circular-title')?.value.trim();
+  const message = document.getElementById('circular-message')?.value.trim();
+  const priority = document.getElementById('circular-priority')?.value || 'Normal';
+  if (!title || !message) {
+    showToast(t('alerts.fillRequired', 'Please fill in all required fields.'), 'error');
+    return;
+  }
+
+  const btn = document.getElementById('admin-publish-circular-btn');
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">sync</span>';
+  }
+
+  const res = await apiCall('adminPublishCircular', { title, message, priority }, STATE.adminToken);
+
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+  }
+
+  if (res && res.success) {
+    showToast(t('alerts.circularPublished', 'Circular published successfully!'), 'success');
+    const titleEl = document.getElementById('circular-title');
+    const msgEl = document.getElementById('circular-message');
+    if (titleEl) titleEl.value = '';
+    if (msgEl) msgEl.value = '';
+    fetchCirculars();
+  } else {
+    showToast(res && res.error ? res.error : 'Failed to publish circular.', 'error');
+  }
+}
+
+async function handleDeleteCircular(circularId) {
+  const res = await apiCall('adminDeleteCircular', { circularId }, STATE.adminToken);
+  if (res && res.success) {
+    showToast(t('alerts.circularDeleted', 'Circular removed.'), 'success');
+    fetchCirculars();
+  } else {
+    showToast(res && res.error ? res.error : 'Failed to remove circular.', 'error');
+  }
+}
+
+async function handleAdminResetPassword(code) {
+  const tempInput = document.getElementById('modal-temp-pwd-input')?.value.trim() || '';
+  if (tempInput && tempInput.length < 6) {
+    showToast(t('alerts.passwordShort', 'Password must be at least 6 characters.'), 'error');
+    return;
+  }
+  const btn = document.getElementById('dossier-reset-pwd-btn');
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[15px] animate-spin">sync</span>';
+  }
+
+  const res = await apiCall('adminResetMemberPassword', {
+    code,
+    temporaryPassword: tempInput
+  }, STATE.adminToken);
+
+  if (btn) {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+  }
+
+  if (res && res.success) {
+    showToast(t('alerts.adminPasswordResetSuccess', 'Temporary password generated and saved!'), 'success');
+    const resultBox = document.getElementById('dossier-reset-pwd-result');
+    const valueEl = document.getElementById('dossier-temp-pwd-value');
+    if (valueEl) valueEl.textContent = res.temporaryPassword || tempInput;
+    if (resultBox) resultBox.classList.remove('hidden');
+  } else {
+    showToast(res && res.error ? res.error : 'Failed to reset member password.', 'error');
+  }
 }
 
 async function handleDossierStatusUpdate(code) {
@@ -5394,6 +5933,16 @@ async function fetchPublicData() {
   const res = await apiCall('getPublicNews');
   if (res && res.success) {
     STATE.publicNews = res.news || [];
+    if (Array.isArray(res.circulars)) {
+      STATE.publicCirculars = res.circulars;
+    }
+    if (res.appConfig && typeof res.appConfig === 'object') {
+      STATE.appConfig = {
+        latestApkVersionCode: Number(res.appConfig.latestApkVersionCode || 0),
+        apkDownloadUrl: String(res.appConfig.apkDownloadUrl || '')
+      };
+      checkApkUpdateBanner();
+    }
     if (res.roleTargets) {
       syncRoleTargetsFromResponse(res.roleTargets);
     }
@@ -5469,14 +6018,95 @@ async function initApp() {
     }
   }, 4200);
 
-  // Register Service Worker for offline PWA support
+  // Register Service Worker for offline PWA support & detect App Updates
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').then(() => {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!STATE.swUpdateReloading) {
+        STATE.swUpdateReloading = true;
+        window.location.reload();
+      }
+    });
+
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
       console.log('OSD Service Worker active');
+      if (reg.waiting) {
+        showAppUpdateBanner(reg.waiting);
+      }
+      reg.addEventListener('updatefound', () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener('statechange', () => {
+          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            showAppUpdateBanner(newWorker);
+          }
+        });
+      });
+      reg.update().catch(() => {});
     }).catch(err => {
       console.warn('Service Worker registration skipped:', err);
     });
   }
+}
+
+function showAppUpdateBanner(worker) {
+  if (!worker) return;
+  STATE.swWaitingWorker = worker;
+  if (document.getElementById('osd-app-update-banner')) return;
+
+  const tr = STATE.translations[STATE.lang] || {};
+  const appTr = tr.app || {};
+  const banner = document.createElement('div');
+  banner.id = 'osd-app-update-banner';
+  banner.className = 'fixed bottom-[76px] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-[490px] bg-[#00433E] text-white px-3.5 py-2.5 rounded-xl shadow-2xl border border-[#FEB64E] flex items-center justify-between gap-2';
+  banner.innerHTML = `
+    <button type="button" onclick="applyAppUpdate()" class="flex items-center gap-2 text-left flex-1 min-w-0">
+      <span class="material-symbols-outlined text-[#FEB64E] text-[20px] shrink-0">system_update</span>
+      <span id="osd-app-update-text" class="text-xs font-bold leading-snug truncate">${escapeHtml(appTr.updateAvailableBanner || 'New App Update Available! Tap to Refresh')}</span>
+    </button>
+    <button type="button" onclick="this.parentElement.remove()" class="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+      <span class="material-symbols-outlined text-[15px]">close</span>
+    </button>
+  `;
+  document.body.appendChild(banner);
+}
+
+function applyAppUpdate() {
+  const tr = STATE.translations[STATE.lang] || {};
+  const appTr = tr.app || {};
+  const textEl = document.getElementById('osd-app-update-text');
+  if (textEl) textEl.textContent = appTr.updateRefreshing || 'Updating app...';
+  if (STATE.swWaitingWorker) {
+    STATE.swWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  } else {
+    window.location.reload();
+  }
+}
+
+function checkApkUpdateBanner() {
+  try {
+    const match = navigator.userAgent.match(/APKVersionCode\/(\d+)/i);
+    if (!match) return;
+    const currentApkVer = Number(match[1] || 0);
+    const latestApkVer = Number(STATE.appConfig?.latestApkVersionCode || 0);
+    const downloadUrl = String(STATE.appConfig?.apkDownloadUrl || '').trim();
+    if (!currentApkVer || !latestApkVer || latestApkVer <= currentApkVer) return;
+    if (!/^https:\/\//i.test(downloadUrl)) return;
+    if (document.getElementById('osd-apk-update-banner')) return;
+
+    const tr = STATE.translations[STATE.lang] || {};
+    const appTr = tr.app || {};
+    const banner = document.createElement('div');
+    banner.id = 'osd-apk-update-banner';
+    banner.className = 'fixed bottom-[128px] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-[490px] bg-[#714800] text-white px-3.5 py-2.5 rounded-xl shadow-2xl border border-[#FEB64E] flex items-center justify-between gap-2';
+    banner.innerHTML = `
+      <a href="${escapeHtml(downloadUrl)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-2 flex-1 min-w-0">
+        <span class="material-symbols-outlined text-[#FEB64E] text-[20px] shrink-0">android</span>
+        <span class="text-xs font-bold leading-snug truncate">${escapeHtml(appTr.apkUpdateBanner || 'New APK Update Ready — Tap to Download')}</span>
+      </a>
+      <button type="button" onclick="this.parentElement.remove()" class="text-[10.5px] font-bold px-2 py-1 rounded bg-white/15 shrink-0">${escapeHtml(appTr.apkUpdateLater || 'Later')}</button>
+    `;
+    document.body.appendChild(banner);
+  } catch (_) {}
 }
 
 window.addEventListener('DOMContentLoaded', initApp);

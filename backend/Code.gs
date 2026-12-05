@@ -3,7 +3,7 @@
  * OSD MOVEMENT (Odisha Swabhiman Defender) - Official Google Apps Script Backend
  * ============================================================================
  * Architecture : Google Apps Script Web App API + Private Google Sheet Database
- * Version      : 2.2 (5 Open Roles + Party Eligibility ECI Tracker + Monthly Targets)
+ * Version      : 2.4 (Security Hardening + Circulars + Forgot/Admin Password Reset)
  *
  * SETUP INSTRUCTIONS FOR NEW INSTALLATIONS:
  * 1. Create a brand-new Google Sheet (keep it PRIVATE - "Restricted / Only You").
@@ -11,7 +11,7 @@
  * 3. Delete any default code in Code.gs and paste this ENTIRE file.
  * 4. Click Save (floppy disk icon).
  * 5. Run these 3 functions ONCE from the toolbar dropdown (approve permissions):
- *    - Step A: setupSheets             (creates/updates all 9 tabs + headers + counters)
+ *    - Step A: setupSheets             (creates/updates all tabs + headers + counters)
  *    - Step B: createInitialAdmin      (creates your first super_admin login)
  *    - Step C: setupDailyBackupTrigger (schedules automatic daily Drive backups)
  * 6. Deploy as a Web App:
@@ -21,14 +21,12 @@
  *    - Click Deploy and copy the Web App URL (ends with /exec).
  * 7. Paste that Web App URL into your OSD Connect frontend config.js file.
  *
- * UPGRADE / RE-DEPLOYMENT INSTRUCTIONS FOR EXISTING INSTALLATIONS (v2.3):
+ * UPGRADE / RE-DEPLOYMENT INSTRUCTIONS FOR EXISTING INSTALLATIONS (v2.4):
  * 1. Replace your Apps Script Code.gs contents with this updated file and click Save.
  * 2. Select `setupSheets` from the top toolbar dropdown and click Run ONCE.
- *    -> This safely appends any missing columns without touching existing rows:
- *       - People tab   : Col P = `politicalPartyMember`, Col Q = `politicalPartyName`
- *       - WorkLogs tab : Col K = `category`, Col L = `count`
- *       - Settings tab : Seeds `roleTargetsJSON` if not already present
- *       - Invites tab  : Creates `Invites` tab (`inviteCode`, `roleCode`, `inviteeName`, `inviteePhone`, `status`, `createdAt`, `usedByCode`, `usedAt`)
+ *    -> This safely appends any missing tabs/columns without touching existing rows:
+ *       - Circulars tab: `circularId`, `title`, `message`, `priority`, `createdAt`, `createdBy`
+ *       - Settings tab : Seeds `latestApkVersionCode` and `apkDownloadUrl` (optional APK check)
  * 3. Re-deploy so live users get the updated backend:
  *    -> Click Deploy -> Manage deployments -> Click Edit (pencil icon)
  *    -> Set Version to "New version" -> Click Deploy.
@@ -40,11 +38,14 @@
 // ----------------------------------------------------------------------------
 var INITIAL_ADMIN_USERNAME = 'admin';
 var INITIAL_ADMIN_PASSWORD = 'osd@2026'; // Change this before running createInitialAdmin()!
-var BACKUP_FOLDER_NAME     = 'OSD_Movement_Backups';
-var MAX_BACKUPS_TO_KEEP    = 30;
-var SESSION_DURATION_DAYS  = 7;
+var BACKUP_FOLDER_NAME       = 'OSD_Movement_Backups';
+var MAX_BACKUPS_TO_KEEP      = 30;
+var SESSION_DURATION_DAYS    = 7;
+var FALLBACK_SECRET_SALT     = 'OSD_SWABHIMAN_2026_DEFENDER_SALT';
+var MAX_LOGIN_ATTEMPTS       = 5;
+var RATE_LIMIT_WINDOW_SEC    = 900; // 15 minutes
 
-// All 9 Sheet Tab Names
+// All Sheet Tab Names
 var TABS = {
   PEOPLE:      'People',
   ACCOUNTS:    'Accounts',
@@ -55,7 +56,8 @@ var TABS = {
   NEWS:        'News',
   SETTINGS:    'Settings',
   AUDIT_LOG:   'AuditLog',
-  INVITES:     'Invites'
+  INVITES:     'Invites',
+  CIRCULARS:   'Circulars'
 };
 
 // Open Self-Apply Roles (5 Streamlined Public Roles)
@@ -168,6 +170,10 @@ function setupSheets() {
     'status', 'createdAt', 'usedByCode', 'usedAt'
   ]);
 
+  initTab_(ss, TABS.CIRCULARS, [
+    'circularId', 'title', 'message', 'priority', 'createdAt', 'createdBy'
+  ]);
+
   // Format phone columns as Plain Text so Sheets never strips leading zeros
   ss.getSheetByName(TABS.PEOPLE).getRange('E:E').setNumberFormat('@');
   ss.getSheetByName(TABS.ACCOUNTS).getRange('A:A').setNumberFormat('@');
@@ -202,7 +208,9 @@ function setupSheets() {
     ['tagline', 'Ama Swabhiman, Ama Adhikar', now],
     ['backupFolderName', BACKUP_FOLDER_NAME, now],
     ['registrationMode', 'ADMIN_APPROVAL_NO_OTP', now],
-    ['roleTargetsJSON', JSON.stringify(DEFAULT_ROLE_TARGETS), now]
+    ['roleTargetsJSON', JSON.stringify(DEFAULT_ROLE_TARGETS), now],
+    ['latestApkVersionCode', '1', now],
+    ['apkDownloadUrl', '', now]
   ];
   defaultSettings.forEach(function (row) {
     if (!existingSettings[row[0]]) {
@@ -366,6 +374,12 @@ function doPost(e) {
       case 'validateInvite':
         result = handleValidateInvite_(data);
         break;
+      case 'getCirculars':
+        result = handleGetCirculars_();
+        break;
+      case 'resetMemberPassword':
+        result = handleResetMemberPassword_(data);
+        break;
 
       // ---- Admin Actions ----
       case 'adminLogin':
@@ -406,6 +420,15 @@ function doPost(e) {
         break;
       case 'adminRevokeInvite':
         result = handleAdminRevokeInvite_(token, data);
+        break;
+      case 'adminPublishCircular':
+        result = handleAdminPublishCircular_(token, data);
+        break;
+      case 'adminDeleteCircular':
+        result = handleAdminDeleteCircular_(token, data);
+        break;
+      case 'adminResetMemberPassword':
+        result = handleAdminResetMemberPassword_(token, data);
         break;
 
       default:
@@ -528,6 +551,8 @@ function handleRegister_(data) {
     var detailsObj = {
       occupation: sanitizeText_(data.occupation),
       skills: sanitizeText_(data.skills),
+      dob: sanitizeText_(data.dob),
+      voterLast4: sanitizeText_(data.voterLast4).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4),
       photo: data.photo ? String(data.photo) : '',
       reason: sanitizeText_(data.reason),
       politicalPartyMember: politicalPartyMember,
@@ -544,20 +569,20 @@ function handleRegister_(data) {
       uniqueCode,
       roleType,
       initialStatus,
-      name,
+      sanitizeSheetCell_(name),
       "'" + phone,
-      sanitizeText_(data.email),
-      district,
-      constituency,
-      sanitizeText_(data.block),
-      sanitizeText_(data.panchayat),
-      sanitizeText_(data.village),
+      sanitizeSheetCell_(sanitizeText_(data.email)),
+      sanitizeSheetCell_(district),
+      sanitizeSheetCell_(constituency),
+      sanitizeSheetCell_(sanitizeText_(data.block)),
+      sanitizeSheetCell_(sanitizeText_(data.panchayat)),
+      sanitizeSheetCell_(sanitizeText_(data.village)),
       JSON.stringify(detailsObj),
       adminNote,
       now,
       now,
       politicalPartyMember,
-      politicalPartyName
+      sanitizeSheetCell_(politicalPartyName)
     ]);
 
     accountsSheet.appendRow([
@@ -617,14 +642,24 @@ function handleLogin_(data) {
     return { success: false, error: 'Mobile number and password are required.' };
   }
 
+  if (checkRateLimit_('login', phone)) {
+    return { success: false, error: 'Too many failed login attempts. Please wait 15 minutes before trying again.' };
+  }
+
   var ss      = SpreadsheetApp.getActiveSpreadsheet();
-  var accData = ss.getSheetByName(TABS.ACCOUNTS).getDataRange().getValues();
+  var accSheet = ss.getSheetByName(TABS.ACCOUNTS);
+  var accData = accSheet.getDataRange().getValues();
   var memberCode = null;
 
   for (var i = 1; i < accData.length; i++) {
     if (normalizePhone_(accData[i][0]) === phone) {
-      if (!verifyPasswordSalted_(password, String(accData[i][1] || ''))) {
+      var check = verifyPasswordDetailed_(password, String(accData[i][1] || ''));
+      if (!check.valid) {
+        recordFailedAttempt_('login', phone);
         return { success: false, error: 'Incorrect password.' };
+      }
+      if (check.needsUpgrade) {
+        accSheet.getRange(i + 1, 2).setValue(hashPasswordSalted_(password));
       }
       memberCode = String(accData[i][2]).trim();
       break;
@@ -632,8 +667,11 @@ function handleLogin_(data) {
   }
 
   if (!memberCode) {
+    recordFailedAttempt_('login', phone);
     return { success: false, error: 'No account found for this mobile number.' };
   }
+
+  clearRateLimit_('login', phone);
 
   var member = findPersonByCode_(memberCode);
   if (!member) {
@@ -699,14 +737,20 @@ function handleUpdateMyProfile_(token, data) {
         var rowNum = i + 1;
         var currentDetails = safeParseJson_(rows[i][11]);
 
-        if (data.email !== undefined)     sheet.getRange(rowNum, 6).setValue(sanitizeText_(data.email));
-        if (data.block !== undefined)     sheet.getRange(rowNum, 9).setValue(sanitizeText_(data.block));
-        if (data.panchayat !== undefined) sheet.getRange(rowNum, 10).setValue(sanitizeText_(data.panchayat));
-        if (data.village !== undefined)   sheet.getRange(rowNum, 11).setValue(sanitizeText_(data.village));
+        if (data.email !== undefined)     sheet.getRange(rowNum, 6).setValue(sanitizeSheetCell_(sanitizeText_(data.email)));
+        if (data.block !== undefined)     sheet.getRange(rowNum, 9).setValue(sanitizeSheetCell_(sanitizeText_(data.block)));
+        if (data.panchayat !== undefined) sheet.getRange(rowNum, 10).setValue(sanitizeSheetCell_(sanitizeText_(data.panchayat)));
+        if (data.village !== undefined)   sheet.getRange(rowNum, 11).setValue(sanitizeSheetCell_(sanitizeText_(data.village)));
 
         if (data.occupation !== undefined) currentDetails.occupation = sanitizeText_(data.occupation);
         if (data.skills !== undefined)     currentDetails.skills     = sanitizeText_(data.skills);
         if (data.reason !== undefined)     currentDetails.reason     = sanitizeText_(data.reason);
+        if (data.dob !== undefined && sanitizeText_(data.dob)) {
+          currentDetails.dob = sanitizeText_(data.dob);
+        }
+        if (data.voterLast4 !== undefined && sanitizeText_(data.voterLast4)) {
+          currentDetails.voterLast4 = sanitizeText_(data.voterLast4).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4);
+        }
         if (data.workingProfessionalDeclaration !== undefined) {
           currentDetails.workingProfessionalDeclaration = Boolean(data.workingProfessionalDeclaration);
         }
@@ -774,13 +818,13 @@ function handleLogWork_(token, data) {
     workSheet.appendRow([
       id,
       member.code,
-      member.name,
+      sanitizeSheetCell_(member.name),
       dateStr,
       hours,
-      activity,
-      district,
-      constituency,
-      notes,
+      sanitizeSheetCell_(activity),
+      sanitizeSheetCell_(district),
+      sanitizeSheetCell_(constituency),
+      sanitizeSheetCell_(notes),
       loggedAt,
       category,
       count
@@ -900,6 +944,8 @@ function handleGetPublicNews_() {
   return {
     success: true,
     news: news,
+    circulars: getCircularsList_(ss),
+    appConfig: getAppConfigSettings_(ss),
     roleTargets: getRoleTargetsConfig_(),
     stats: {
       totalMembers: totalMembers,
@@ -922,6 +968,11 @@ function handleAdminLogin_(data) {
     return { success: false, error: 'Username and password are required.' };
   }
 
+  var rateKey = username.toLowerCase();
+  if (checkRateLimit_('adminLogin', rateKey)) {
+    return { success: false, error: 'Too many failed admin login attempts. Please wait 15 minutes before trying again.' };
+  }
+
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var adminSheet = ss.getSheetByName(TABS.ADMIN_USERS);
   if (!adminSheet) {
@@ -935,12 +986,19 @@ function handleAdminLogin_(data) {
 
   for (var i = 1; i < rows.length; i++) {
     var rowUser = String(rows[i][0]).trim();
-    if (rowUser.toLowerCase() === username.toLowerCase()) {
+    if (rowUser.toLowerCase() === rateKey) {
       var storedHash = String(rows[i][1] || '').trim();
-      if (!verifyPasswordSalted_(password, storedHash)) {
+      var check = verifyPasswordDetailed_(password, storedHash);
+      if (!check.valid) {
+        recordFailedAttempt_('adminLogin', rateKey);
         appendAuditLog_(username, 'unknown', 'adminLoginFailed', username, 'Invalid password attempt');
         return { success: false, error: 'Invalid admin credentials.' };
       }
+
+      if (check.needsUpgrade) {
+        adminSheet.getRange(i + 1, 2).setValue(hashPasswordSalted_(password));
+      }
+      clearRateLimit_('adminLogin', rateKey);
 
       var role             = String(rows[i][2] || 'super_admin').trim().toLowerCase();
       var assignedDistrict = String(rows[i][3] || '').trim();
@@ -973,6 +1031,7 @@ function handleAdminLogin_(data) {
     }
   }
 
+  recordFailedAttempt_('adminLogin', rateKey);
   return { success: false, error: 'Admin user not found. Please check username or run updateAdminCredentials().' };
 }
 
@@ -1127,7 +1186,7 @@ function handleAdminUpdateStatus_(token, data) {
 
         sheet.getRange(rowNum, 3).setValue(newStatus);
         if (adminNotes !== null) {
-          sheet.getRange(rowNum, 13).setValue(adminNotes);
+          sheet.getRange(rowNum, 13).setValue(sanitizeSheetCell_(adminNotes));
         }
         sheet.getRange(rowNum, 15).setValue(now);
 
@@ -1197,7 +1256,7 @@ function handleAdminChangeCategory_(token, data) {
           sheet.getRange(rowNum, 12).setValue(JSON.stringify(currentDetails));
         }
         if (adminNotes !== null) {
-          sheet.getRange(rowNum, 13).setValue(adminNotes);
+          sheet.getRange(rowNum, 13).setValue(sanitizeSheetCell_(adminNotes));
         }
         sheet.getRange(rowNum, 15).setValue(now);
 
@@ -1510,7 +1569,7 @@ function handleAdminCreateInvite_(token, data) {
     sheet.appendRow([
       inviteCode,
       roleCode,
-      inviteeName,
+      sanitizeSheetCell_(inviteeName),
       inviteePhone ? ("'" + inviteePhone) : '',
       'Active',
       now,
@@ -1707,11 +1766,11 @@ function handleAdminAddNews_(token, data) {
     sheet.appendRow([
       id,
       dateEn,
-      titleEn,
-      bodyEn,
-      titleOr,
-      bodyOr,
-      category,
+      sanitizeSheetCell_(titleEn),
+      sanitizeSheetCell_(bodyEn),
+      sanitizeSheetCell_(titleOr),
+      sanitizeSheetCell_(bodyOr),
+      sanitizeSheetCell_(category),
       published,
       admin.userId,
       now
@@ -1777,37 +1836,391 @@ function handleAdminListAuditLog_(token, data) {
   return { success: true, total: entries.length, auditLog: entries };
 }
 
+// ----------------------------------------------------------------------------
+// CIRCULARS ("ବିଜ୍ଞପ୍ତି") & PASSWORD RESET HANDLERS
+// ----------------------------------------------------------------------------
+
+function getOrInitCircularsSheet_(ss) {
+  var sheet = ss.getSheetByName(TABS.CIRCULARS);
+  if (!sheet || sheet.getLastRow() === 0) {
+    initTab_(ss, TABS.CIRCULARS, [
+      'circularId', 'title', 'message', 'priority', 'createdAt', 'createdBy'
+    ]);
+    sheet = ss.getSheetByName(TABS.CIRCULARS);
+  }
+  return sheet;
+}
+
+function getCircularsList_(ss) {
+  var sheet = ss.getSheetByName(TABS.CIRCULARS);
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+  var rows = sheet.getDataRange().getValues();
+  var list = [];
+  for (var i = rows.length - 1; i >= 1; i--) {
+    var cid = String(rows[i][0] || '').trim();
+    if (!cid) continue;
+    list.push({
+      circularId: cid,
+      title:      String(rows[i][1] || '').trim(),
+      message:    String(rows[i][2] || '').trim(),
+      priority:   String(rows[i][3] || 'Normal').trim(),
+      createdAt:  formatCellIso_(rows[i][4]),
+      createdBy:  String(rows[i][5] || '').trim()
+    });
+  }
+  return list;
+}
+
+function handleGetCirculars_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  return {
+    success: true,
+    circulars: getCircularsList_(ss)
+  };
+}
+
+function handleAdminPublishCircular_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var title    = sanitizeText_(data && data.title);
+  var message  = sanitizeText_(data && data.message);
+  var rawPrio  = sanitizeText_(data && data.priority);
+  var priority = (rawPrio === 'Urgent') ? 'Urgent' : 'Normal';
+
+  if (!title || !message) {
+    return { success: false, error: 'Circular title and message are required.' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getOrInitCircularsSheet_(ss);
+    var circularId = 'CIR-' + Utilities.getUuid().slice(0, 8).toUpperCase();
+    var now = new Date().toISOString();
+
+    sheet.appendRow([
+      circularId,
+      sanitizeSheetCell_(title),
+      sanitizeSheetCell_(message),
+      priority,
+      now,
+      sanitizeSheetCell_(admin.userId)
+    ]);
+
+    appendAuditLog_(
+      admin.userId,
+      admin.role,
+      'adminPublishCircular',
+      circularId,
+      'Published ' + priority + ' circular: ' + title
+    );
+
+    return {
+      success: true,
+      circular: {
+        circularId: circularId,
+        title: title,
+        message: message,
+        priority: priority,
+        createdAt: now,
+        createdBy: admin.userId
+      },
+      message: 'Circular published successfully.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAdminDeleteCircular_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var circularId = sanitizeText_(data && data.circularId);
+  if (!circularId) return { success: false, error: 'circularId is required.' };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getOrInitCircularsSheet_(ss);
+    var rows = sheet.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      if (String(rows[i][0] || '').trim() === circularId) {
+        sheet.deleteRow(i + 1);
+        appendAuditLog_(admin.userId, admin.role, 'adminDeleteCircular', circularId, 'Deleted circular');
+        return { success: true, message: 'Circular deleted.' };
+      }
+    }
+    return { success: false, error: 'Circular not found.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleResetMemberPassword_(data) {
+  var identifier        = sanitizeText_(data && data.identifier);
+  var verificationType  = sanitizeText_(data && data.verificationType) || 'dob';
+  var verificationValue = sanitizeText_(data && data.verificationValue);
+  var newPassword       = String((data && data.newPassword) || '');
+
+  if (!identifier || !verificationValue) {
+    return { success: false, error: 'Member ID / Mobile and verification detail are required.' };
+  }
+  if (newPassword.length < 6) {
+    return { success: false, error: 'New password must be at least 6 characters.' };
+  }
+
+  var rateKey = identifier.toUpperCase();
+  if (checkRateLimit_('resetPwd', rateKey)) {
+    return { success: false, error: 'Too many failed reset attempts. Please wait 15 minutes before trying again.' };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var peopleRows = ss.getSheetByName(TABS.PEOPLE).getDataRange().getValues();
+  var cleanPhone = normalizePhone_(identifier);
+  var upperId    = identifier.toUpperCase();
+  var matchedPerson = null;
+
+  for (var i = 1; i < peopleRows.length; i++) {
+    var rowCode  = String(peopleRows[i][0] || '').trim().toUpperCase();
+    var rowPhone = normalizePhone_(peopleRows[i][4]);
+    if (rowCode === upperId || (cleanPhone.length === 10 && rowPhone === cleanPhone)) {
+      matchedPerson = rowToPerson_(peopleRows[i]);
+      break;
+    }
+  }
+
+  if (!matchedPerson) {
+    recordFailedAttempt_('resetPwd', rateKey);
+    return { success: false, error: 'Member record not found for that ID or mobile number.' };
+  }
+
+  var details   = matchedPerson.details || {};
+  var storedDob = sanitizeText_(details.dob);
+  var storedV4  = sanitizeText_(details.voterLast4).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4);
+
+  if (!storedDob && !storedV4) {
+    return {
+      success: false,
+      error: 'No self-service verification detail is on file for this profile. Please contact an OSD Administrator to reset your password.'
+    };
+  }
+
+  var verified = false;
+  if (verificationType === 'voter4') {
+    var inputV4 = verificationValue.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4);
+    if (storedV4 && inputV4 && constantTimeEqual_(storedV4, inputV4)) {
+      verified = true;
+    }
+  } else {
+    if (storedDob && constantTimeEqual_(storedDob, verificationValue)) {
+      verified = true;
+    }
+  }
+
+  if (!verified) {
+    recordFailedAttempt_('resetPwd', rateKey);
+    return { success: false, error: 'Verification detail does not match our records.' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var accSheet = ss.getSheetByName(TABS.ACCOUNTS);
+    var accRows  = accSheet.getDataRange().getValues();
+    var newHash  = hashPasswordSalted_(newPassword);
+    var updated  = false;
+
+    for (var j = 1; j < accRows.length; j++) {
+      if (String(accRows[j][2] || '').trim().toUpperCase() === matchedPerson.code.toUpperCase()) {
+        accSheet.getRange(j + 1, 2).setValue(newHash);
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      accSheet.appendRow(["'" + matchedPerson.phone, newHash, matchedPerson.code, new Date().toISOString()]);
+    }
+
+    invalidateUserSessions_(ss, matchedPerson.code);
+    clearRateLimit_('resetPwd', rateKey);
+    appendAuditLog_(matchedPerson.code, 'member', 'resetMemberPassword', matchedPerson.code, 'Self-service password reset completed');
+
+    return {
+      success: true,
+      code: matchedPerson.code,
+      message: 'Password reset successfully. Please log in with your new password.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleAdminResetMemberPassword_(token, data) {
+  var admin = requireAdmin_(token);
+  if (!admin) return { success: false, error: 'Admin authorization required.' };
+
+  var code = sanitizeText_(data && data.code);
+  if (!code) return { success: false, error: 'Member code is required.' };
+
+  var person = findPersonByCode_(code);
+  if (!person) return { success: false, error: 'Member not found for code: ' + code };
+  if (!canAdminAccessDistrict_(admin, person.district)) {
+    return { success: false, error: 'Access denied: Member is outside your assigned district.' };
+  }
+
+  var tempPassword = sanitizeText_(data && data.temporaryPassword);
+  if (!tempPassword) {
+    var chars = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+    tempPassword = '';
+    for (var k = 0; k < 6; k++) {
+      tempPassword += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+  } else if (tempPassword.length < 6) {
+    return { success: false, error: 'Temporary password must be at least 6 characters.' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss       = SpreadsheetApp.getActiveSpreadsheet();
+    var accSheet = ss.getSheetByName(TABS.ACCOUNTS);
+    var accRows  = accSheet.getDataRange().getValues();
+    var newHash  = hashPasswordSalted_(tempPassword);
+    var updated  = false;
+
+    for (var i = 1; i < accRows.length; i++) {
+      if (String(accRows[i][2] || '').trim().toUpperCase() === person.code.toUpperCase()) {
+        accSheet.getRange(i + 1, 2).setValue(newHash);
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      accSheet.appendRow(["'" + person.phone, newHash, person.code, new Date().toISOString()]);
+    }
+
+    invalidateUserSessions_(ss, person.code);
+    appendAuditLog_(
+      admin.userId,
+      admin.role,
+      'adminResetMemberPassword',
+      person.code,
+      'Admin issued temporary password reset'
+    );
+
+    return {
+      success: true,
+      code: person.code,
+      temporaryPassword: tempPassword,
+      message: 'Temporary password set for ' + person.code + '.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // ============================================================================
 // 5. SECURITY, SESSION & AUDIT HELPERS
 // ============================================================================
 
+function getPasswordSecretSalt_() {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var secret = props.getProperty('PASSWORD_SECRET_SALT');
+    if (!secret) {
+      secret = Utilities.getUuid().replace(/-/g, '');
+      props.setProperty('PASSWORD_SECRET_SALT', secret);
+    }
+    return secret;
+  } catch (e) {
+    return FALLBACK_SECRET_SALT;
+  }
+}
+
 function hashPasswordSalted_(password) {
-  var salt   = Utilities.getUuid().replace(/-/g, '');
-  var digest = sha256Hex_(salt + ':' + password);
-  return salt + ':' + digest;
+  var userSalt   = Utilities.getUuid().replace(/-/g, '');
+  var serverSalt = getPasswordSecretSalt_();
+  var digest     = sha256Hex_(userSalt + ':' + serverSalt + ':' + password);
+  return 'v2:' + userSalt + ':' + digest;
+}
+
+function verifyPasswordDetailed_(password, storedValue) {
+  var stored = String(storedValue || '').trim();
+  if (!stored) return { valid: false, needsUpgrade: false };
+
+  var parts = stored.split(':');
+
+  // 1. Current v2 format: v2:userSalt:digest (with ScriptProperties server salt)
+  if (parts.length === 3 && parts[0] === 'v2' && parts[1] && parts[2]) {
+    var serverSalt = getPasswordSecretSalt_();
+    var actualV2   = sha256Hex_(parts[1] + ':' + serverSalt + ':' + password);
+    if (constantTimeEqual_(actualV2, parts[2])) {
+      return { valid: true, needsUpgrade: false };
+    }
+    // Check fallback server salt in case properties were temporarily inaccessible
+    var fallbackV2 = sha256Hex_(parts[1] + ':' + FALLBACK_SECRET_SALT + ':' + password);
+    if (constantTimeEqual_(fallbackV2, parts[2])) {
+      return { valid: true, needsUpgrade: false };
+    }
+    return { valid: false, needsUpgrade: false };
+  }
+
+  // 2. Legacy Salted hash format: salt:hash
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    var actualHash = sha256Hex_(parts[0] + ':' + password);
+    if (constantTimeEqual_(actualHash, parts[1])) {
+      return { valid: true, needsUpgrade: true };
+    }
+  }
+
+  // 3. Direct SHA-256 hex fallback
+  var plainHash = sha256Hex_(password);
+  if (constantTimeEqual_(plainHash, stored.toLowerCase())) {
+    return { valid: true, needsUpgrade: true };
+  }
+
+  // 4. Plaintext fallback (if entered directly in Sheet without hashing)
+  if (password === stored) {
+    return { valid: true, needsUpgrade: true };
+  }
+
+  return { valid: false, needsUpgrade: false };
 }
 
 function verifyPasswordSalted_(password, storedValue) {
-  var stored = String(storedValue || '').trim();
-  if (!stored) return false;
+  return verifyPasswordDetailed_(password, storedValue).valid;
+}
 
-  // 1. Standard Salted hash format: salt:hash
-  var parts = stored.split(':');
-  if (parts.length === 2 && parts[0] && parts[1]) {
-    var salt = parts[0];
-    var expectedHash = parts[1];
-    var actualHash = sha256Hex_(salt + ':' + password);
-    if (constantTimeEqual_(actualHash, expectedHash)) return true;
+function checkRateLimit_(scope, identifier) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var key = 'rl_' + scope + '_' + sha256Hex_(String(identifier || '').toLowerCase()).slice(0, 24);
+    var count = parseInt(cache.get(key), 10) || 0;
+    return count >= MAX_LOGIN_ATTEMPTS;
+  } catch (e) {
+    return false;
   }
+}
 
-  // 2. Direct SHA-256 hex fallback
-  var plainHash = sha256Hex_(password);
-  if (constantTimeEqual_(plainHash, stored.toLowerCase())) return true;
+function recordFailedAttempt_(scope, identifier) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var key = 'rl_' + scope + '_' + sha256Hex_(String(identifier || '').toLowerCase()).slice(0, 24);
+    var count = (parseInt(cache.get(key), 10) || 0) + 1;
+    cache.put(key, String(count), RATE_LIMIT_WINDOW_SEC);
+  } catch (e) {}
+}
 
-  // 3. Plaintext fallback (if entered directly in Sheet without hashing)
-  if (password === stored) return true;
-
-  return false;
+function clearRateLimit_(scope, identifier) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var key = 'rl_' + scope + '_' + sha256Hex_(String(identifier || '').toLowerCase()).slice(0, 24);
+    cache.remove(key);
+  } catch (e) {}
 }
 
 function sha256Hex_(input) {
@@ -1839,6 +2252,7 @@ function constantTimeEqual_(a, b) {
 function createSession_(userId, role, assignedDistrict) {
   var ss        = SpreadsheetApp.getActiveSpreadsheet();
   var sheet     = ss.getSheetByName(TABS.SESSIONS);
+  pruneExpiredSessions_(sheet);
   var token     = Utilities.getUuid() + '-' + Utilities.getUuid().slice(0, 8);
   var now       = new Date();
   var expiresAt = new Date(now.getTime() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000);
@@ -1855,17 +2269,49 @@ function createSession_(userId, role, assignedDistrict) {
   return token;
 }
 
+function pruneExpiredSessions_(sheet) {
+  try {
+    if (!sheet || sheet.getLastRow() <= 1) return;
+    var rows = sheet.getDataRange().getValues();
+    var nowMs = Date.now();
+    var deleted = 0;
+    for (var i = rows.length - 1; i >= 1 && deleted < 20; i--) {
+      var expMs = new Date(rows[i][4]).getTime();
+      if (isNaN(expMs) || nowMs > expMs) {
+        sheet.deleteRow(i + 1);
+        deleted++;
+      }
+    }
+  } catch (e) {}
+}
+
+function invalidateUserSessions_(ss, userId) {
+  try {
+    var sheet = ss.getSheetByName(TABS.SESSIONS);
+    if (!sheet || sheet.getLastRow() <= 1) return;
+    var target = String(userId || '').trim().toUpperCase();
+    var rows = sheet.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      if (String(rows[i][1] || '').trim().toUpperCase() === target) {
+        sheet.deleteRow(i + 1);
+      }
+    }
+  } catch (e) {}
+}
+
 function validateSession_(token, allowedRoles) {
   if (!token) return null;
   var cleanToken = String(token).trim();
   var ss         = SpreadsheetApp.getActiveSpreadsheet();
-  var rows       = ss.getSheetByName(TABS.SESSIONS).getDataRange().getValues();
+  var sheet      = ss.getSheetByName(TABS.SESSIONS);
+  var rows       = sheet.getDataRange().getValues();
   var nowMs      = Date.now();
 
   for (var i = rows.length - 1; i >= 1; i--) {
     if (String(rows[i][0]).trim() === cleanToken) {
       var expMs = new Date(rows[i][4]).getTime();
       if (isNaN(expMs) || nowMs > expMs) {
+        try { sheet.deleteRow(i + 1); } catch (_) {}
         return null;
       }
       var role = String(rows[i][2]).trim().toLowerCase();
@@ -1900,11 +2346,11 @@ function appendAuditLog_(actorUsername, actorRole, action, targetCode, details) 
     if (!sheet) return;
     sheet.appendRow([
       new Date().toISOString(),
-      actorUsername || 'unknown',
+      sanitizeSheetCell_(actorUsername || 'unknown'),
       actorRole || '',
       action || '',
-      targetCode || '',
-      details || ''
+      sanitizeSheetCell_(targetCode || ''),
+      sanitizeSheetCell_(details || '')
     ]);
   } catch (e) {
     Logger.log('AuditLog write warning: ' + e);
@@ -2090,6 +2536,32 @@ function normalizePhone_(val) {
 
 function sanitizeText_(val) {
   return String(val === undefined || val === null ? '' : val).trim();
+}
+
+function sanitizeSheetCell_(val) {
+  var s = String(val === undefined || val === null ? '' : val).trim();
+  if (/^[=+\-@\t\r]/.test(s)) {
+    return "'" + s;
+  }
+  return s;
+}
+
+function getAppConfigSettings_(ss) {
+  var cfg = { latestApkVersionCode: 1, apkDownloadUrl: '' };
+  try {
+    var sheet = ss.getSheetByName(TABS.SETTINGS);
+    if (!sheet) return cfg;
+    var rows = sheet.getDataRange().getValues();
+    for (var i = 1; i < rows.length; i++) {
+      var k = String(rows[i][0] || '').trim();
+      if (k === 'latestApkVersionCode') {
+        cfg.latestApkVersionCode = parseInt(rows[i][1], 10) || 1;
+      } else if (k === 'apkDownloadUrl') {
+        cfg.apkDownloadUrl = String(rows[i][1] || '').trim();
+      }
+    }
+  } catch (e) {}
+  return cfg;
 }
 
 function formatCellIso_(val) {
